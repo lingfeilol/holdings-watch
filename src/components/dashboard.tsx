@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppShell, Pct } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,7 @@ export function Dashboard() {
   const [code, setCode] = useState("");
   const [shares, setShares] = useState("");
   const [cost, setCost] = useState("");
+  const autoSynced = useRef(false);
 
   async function load() {
     const response = await fetch("/api/dashboard", { cache: "no-store" });
@@ -100,6 +101,26 @@ export function Dashboard() {
       setBusy(null);
     }
   }
+
+  useEffect(() => {
+    if (!data || autoSynced.current || !data.connected || !data.sample) return;
+    autoSynced.current = true;
+    void (async () => {
+      setBusy("同步");
+      setNotice(null);
+      try {
+        const response = await fetch("/api/ths/sync", { method: "POST" });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || "同步失败");
+        setNotice(`已同步 ${body.count} 只持仓`);
+        await load();
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "同步失败");
+      } finally {
+        setBusy(null);
+      }
+    })();
+  }, [data]);
 
   async function connect() {
     setBusy("授权");
@@ -174,10 +195,15 @@ export function Dashboard() {
 
           {data.sample ? (
             <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-              现在显示的是示例持仓，行情来自公开报价。连接同花顺投资账本，或在下方手工加入股票后，监控会改看你的持仓。
+              {data.connected
+                ? "同花顺账本已连接，但持仓还没有同步上来。正在重新读取账本。"
+                : "现在显示的是示例持仓，行情来自公开报价。连接同花顺投资账本，或在下方手工加入股票后，监控会改看你的持仓。"}
             </p>
           ) : null}
           {notice || authNotice ? <p className="rounded-xl bg-muted px-4 py-3 text-sm">{notice || authNotice}</p> : null}
+          {data.connected && data.sample && data.job.lastError ? (
+            <p className="text-sm text-destructive">同步失败：{data.job.lastError}</p>
+          ) : null}
           {data.quoteError ? <p className="text-sm text-destructive">{data.quoteError}</p> : null}
 
           <div className="flex flex-wrap gap-2">

@@ -165,8 +165,9 @@ export async function activeHoldings(): Promise<{ holdings: Holding[]; sample: b
 }
 
 export async function replaceTzzbHoldings(holdings: Holding[]): Promise<void> {
+  const unique = [...new Map(holdings.map((holding) => [holding.id, holding])).values()];
   await sql("delete from holdings where source = 'tzzb'");
-  for (const holding of holdings) {
+  for (const holding of unique) {
     await sql(
       `insert into holdings (id, source, account_name, code, name, market, shares, cost_price, updated_at)
        values ($1, 'tzzb', $2, $3, $4, $5, $6, $7, now())`,

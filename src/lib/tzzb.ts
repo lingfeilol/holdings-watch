@@ -152,6 +152,7 @@ async function mcpPost(
     headers,
     body: JSON.stringify(payload),
     redirect: "error",
+    cache: "no-store",
     signal: AbortSignal.timeout(30000),
   });
   const nextSession = response.headers.get("mcp-session-id");
@@ -204,7 +205,7 @@ export function parseMcpResponse(text: string, id?: number): unknown {
   }
   if (messages.length === 0) throw new BrokerError("投资账本返回了无法识别的数据");
   if (id !== undefined) {
-    const matched = messages.find((message) => message.id === id);
+    const matched = messages.find((message) => String(message.id) === String(id));
     if (matched) return matched;
   }
   return messages[messages.length - 1];
@@ -257,7 +258,11 @@ async function openSession(token: string): Promise<McpSession> {
     throw new BrokerError(clip(initialized.error?.message || "投资账本初始化失败"));
   }
   if (initialized.result.protocolVersion) session.protocolVersion = initialized.result.protocolVersion;
-  await mcpPost(session, { jsonrpc: "2.0", method: "notifications/initialized" }, { notification: true });
+  await mcpPost(
+    session,
+    { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+    { notification: true },
+  );
   return session;
 }
 
