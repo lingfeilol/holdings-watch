@@ -72,7 +72,7 @@ async function exchange(clientId: string, params: Record<string, string>) {
     scope?: string;
   };
   if (!token.access_token) throw new BrokerError("投资账本没有返回访问令牌");
-  if (token.scope && token.scope !== SCOPE) throw new BrokerError("投资账本授权范围异常");
+  if (token.scope && !token.scope.split(/\s+/).includes(SCOPE)) throw new BrokerError("投资账本授权范围异常");
   return {
     accessToken: token.access_token,
     refreshToken: token.refresh_token ?? params.refresh_token ?? null,
@@ -127,6 +127,14 @@ type McpSession = {
   protocolVersion: string;
 };
 
+class SessionError extends BrokerError {}
+
+const PROTOCOL_VERSION = "2025-11-25";
+
+function clip(value: string): string {
+  return value.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
 async function mcpPost(
   session: McpSession,
   payload: unknown,
@@ -143,30 +151,57 @@ async function mcpPost(
     method: "POST",
     headers,
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(20000),
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
   });
   const nextSession = response.headers.get("mcp-session-id");
   if (nextSession) session.sessionId = nextSession;
   if (response.status === 401) throw new BrokerError("投资账本授权失效");
-  if (!response.ok) throw new BrokerError("投资账本查询失败");
+  if (response.status === 400 || response.status === 404) {
+    const detail = await response.text().catch(() => "");
+    if (response.status === 404 || /session/i.test(detail)) throw new SessionError("投资账本会话已失效");
+    throw new BrokerError("投资账本查询失败（HTTP 400）");
+  }
+  if (!response.ok) throw new BrokerError(`投资账本查询失败（HTTP ${response.status}）`);
   if (options.notification) {
     await response.body?.cancel().catch(() => undefined);
     return null;
   }
   const text = await response.text();
-  return parseMcpBody(text, options.id);
+  return parseMcpResponse(text, options.id);
 }
 
-function parseMcpBody(text: string, id?: number): unknown {
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseMcpResponse(text: string, id?: number): unknown {
   const trimmed = text.trim();
   if (!trimmed) throw new BrokerError("投资账本返回了空响应");
-  if (trimmed.startsWith("{")) return JSON.parse(trimmed);
-  const messages = trimmed
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(5).trim())
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as { id?: number });
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    const parsed = parseJson(trimmed);
+    if (parsed === undefined) throw new BrokerError("投资账本返回了无法识别的数据");
+    return parsed;
+  }
+  const messages: { id?: number }[] = [];
+  for (const block of trimmed.split(/\r?\n\r?\n/)) {
+    const chunks: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("data:")) {
+        const chunk = line.slice(5);
+        chunks.push(chunk.startsWith(" ") ? chunk.slice(1) : chunk);
+      } else if (chunks.length > 0 && line && !/^(event|id|retry):/.test(line) && !line.startsWith(":")) {
+        chunks.push(line);
+      }
+    }
+    if (chunks.length === 0) continue;
+    const parsed = parseJson(chunks.join("\n")) ?? parseJson(chunks.join(""));
+    if (parsed && typeof parsed === "object") messages.push(parsed as { id?: number });
+  }
   if (messages.length === 0) throw new BrokerError("投资账本返回了无法识别的数据");
   if (id !== undefined) {
     const matched = messages.find((message) => message.id === id);
@@ -175,8 +210,35 @@ function parseMcpBody(text: string, id?: number): unknown {
   return messages[messages.length - 1];
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function usefulPayload(value: Record<string, unknown>): boolean {
+  return ["fund_key", "manual_id", "rzrq_fund_key", "fund_id", "cust_id", "holdings", "positions"].some(
+    (key) => key in value,
+  );
+}
+
+function unwrapPayload(value: unknown): Record<string, unknown> | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  if (usefulPayload(record)) return record;
+  for (const key of ["data", "result", "content"]) {
+    const inner = unwrapPayload(record[key]);
+    if (inner && usefulPayload(inner)) return inner;
+  }
+  return record;
+}
+
+function parseToolText(text: string): unknown {
+  let parsed: unknown = parseJson(text.trim());
+  if (typeof parsed === "string") parsed = parseJson(parsed);
+  return parsed;
+}
+
 async function openSession(token: string): Promise<McpSession> {
-  const session: McpSession = { token, sessionId: null, protocolVersion: "2025-03-26" };
+  const session: McpSession = { token, sessionId: null, protocolVersion: PROTOCOL_VERSION };
   const initialized = (await mcpPost(
     session,
     {
@@ -190,8 +252,11 @@ async function openSession(token: string): Promise<McpSession> {
       },
     },
     { id: 1 },
-  )) as { result?: { protocolVersion?: string } };
-  if (initialized.result?.protocolVersion) session.protocolVersion = initialized.result.protocolVersion;
+  )) as { error?: { message?: string }; result?: { protocolVersion?: string } };
+  if (initialized.error || !initialized.result) {
+    throw new BrokerError(clip(initialized.error?.message || "投资账本初始化失败"));
+  }
+  if (initialized.result.protocolVersion) session.protocolVersion = initialized.result.protocolVersion;
   await mcpPost(session, { jsonrpc: "2.0", method: "notifications/initialized" }, { notification: true });
   return session;
 }
@@ -215,14 +280,17 @@ async function callTool(session: McpSession, name: string, args: Record<string, 
       content?: { type?: string; text?: string }[];
     };
   };
-  if (payload.error || payload.result?.isError) throw new BrokerError(`投资账本工具 ${name} 返回错误`);
-  const structured = payload.result?.structuredContent;
-  if (structured && typeof structured === "object") return structured as Record<string, unknown>;
-  const text = payload.result?.content?.find((item) => item.type === "text")?.text;
+  const text = payload.result?.content?.find((item) => item.type === "text")?.text ?? "";
+  if (payload.error || payload.result?.isError) {
+    throw new BrokerError(clip(payload.error?.message || text || `投资账本工具 ${name} 返回错误`));
+  }
+  const structured = unwrapPayload(payload.result?.structuredContent);
+  if (structured && usefulPayload(structured)) return structured;
   if (!text) throw new BrokerError(`投资账本工具 ${name} 没有返回数据`);
-  const parsed = JSON.parse(text) as unknown;
-  if (!parsed || typeof parsed !== "object") throw new BrokerError(`投资账本工具 ${name} 数据无效`);
-  return parsed as Record<string, unknown>;
+  const parsed = unwrapPayload(parseToolText(text));
+  if (!parsed) throw new BrokerError(`投资账本工具 ${name} 数据无效`);
+  if (typeof parsed.error === "string" && parsed.error) throw new BrokerError(clip(parsed.error));
+  return parsed;
 }
 
 function asRows(value: unknown): Record<string, unknown>[] {
@@ -269,16 +337,17 @@ async function fetchHoldings(token: string): Promise<Holding[]> {
       accountCount += 1;
       const accountName = textOf(row.name) || group.label;
       const data = await callTool(session, "queryStockPosition", positionArgs(group.param, id));
-      for (const item of asRows(data.holdings)) {
-        const code = stockCode(item.stockCode);
-        const shares = numberOf(item.holdQuantity) ?? 0;
+      const rows = asRows(data.holdings).length > 0 ? asRows(data.holdings) : asRows(data.positions);
+      for (const item of rows) {
+        const code = stockCode(item.stockCode ?? item.code);
+        const shares = numberOf(item.holdQuantity ?? item.quantity ?? item.shares) ?? 0;
         if (!/^\d{6}$/.test(code) || shares <= 0) continue;
         holdings.push({
           id: `tzzb-${group.param}-${id}-${code}`,
           source: "tzzb",
           accountName,
           code,
-          name: textOf(item.stockName) || code,
+          name: textOf(item.stockName ?? item.name) || code,
           market: marketOf(code),
           shares,
           costPrice: numberOf(item.costPrice),
@@ -286,13 +355,25 @@ async function fetchHoldings(token: string): Promise<Holding[]> {
       }
     }
   }
-  if (accountCount === 0) throw new BrokerError("授权成功，但没有读到股票账本。请确认投资账本里已有账户。");
+  if (accountCount === 0) {
+    const fundOnly = asRows(accounts.fund_id).length + asRows(accounts.cust_id).length > 0;
+    throw new BrokerError(
+      fundOnly
+        ? "授权成功，但只读到基金账户。请先在投资账本里绑定股票账户并上传持仓。"
+        : "授权成功，但没有读到股票账本。请确认投资账本里已有账户。",
+    );
+  }
   if (holdings.length === 0) throw new BrokerError("账本里没有可监控的沪深持仓。请先在投资账本 App 上传同步。");
   return holdings;
 }
 
 async function readLedgerHoldings(token: string): Promise<Holding[]> {
-  return fetchHoldings(token);
+  try {
+    return await fetchHoldings(token);
+  } catch (error) {
+    if (error instanceof SessionError) return fetchHoldings(token);
+    throw error;
+  }
 }
 
 export async function syncLedgerHoldings(): Promise<Holding[]> {

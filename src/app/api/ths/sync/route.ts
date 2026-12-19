@@ -1,5 +1,5 @@
 import { rejectCrossSite } from "@/lib/http";
-import { replaceTzzbHoldings } from "@/lib/store";
+import { markError, replaceTzzbHoldings } from "@/lib/store";
 import { syncLedgerHoldings } from "@/lib/tzzb";
 
 export async function POST(request: Request) {
@@ -8,11 +8,11 @@ export async function POST(request: Request) {
   try {
     const holdings = await syncLedgerHoldings();
     await replaceTzzbHoldings(holdings);
+    await markError("");
     return Response.json({ ok: true, count: holdings.length });
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : "同步失败" },
-      { status: 502 },
-    );
+    const message = error instanceof Error ? error.message : "同步失败";
+    await markError(message).catch(() => undefined);
+    return Response.json({ error: message }, { status: 502 });
   }
 }

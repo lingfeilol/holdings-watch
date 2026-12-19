@@ -69,7 +69,7 @@ export function Dashboard() {
   }, []);
 
   const ths = params.get("ths");
-  const reason = (params.get("reason") ?? "").replace(/[<>]/g, "").slice(0, 80);
+  const reason = (params.get("reason") ?? "").replace(/[<>]/g, "").slice(0, 160);
   const authNotice =
     ths === "ok"
       ? "同花顺投资账本已连接，持仓已同步。"
@@ -86,7 +86,13 @@ export function Dashboard() {
       const response = await fetch(path, { method: "POST" });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || `${label}失败`);
-      setNotice(body.delivered ? `${body.title}。${body.delivered}` : `${label}完成`);
+      setNotice(
+        typeof body.count === "number"
+          ? `已同步 ${body.count} 只持仓`
+          : body.delivered
+            ? `${body.title}。${body.delivered}`
+            : `${label}完成`,
+      );
       await load();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : `${label}失败`);

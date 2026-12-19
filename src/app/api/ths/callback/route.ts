@@ -1,4 +1,4 @@
-import { replaceTzzbHoldings, takeOauthPending } from "@/lib/store";
+import { markError, replaceTzzbHoldings, takeOauthPending } from "@/lib/store";
 import { finishAuthorization, syncLedgerHoldings } from "@/lib/tzzb";
 
 function redirect(path: string) {
@@ -25,9 +25,11 @@ export async function GET(request: Request) {
   try {
     const holdings = await syncLedgerHoldings();
     await replaceTzzbHoldings(holdings);
+    await markError("");
     return redirect("/?ths=ok");
   } catch (error) {
-    const reason = error instanceof Error ? error.message.slice(0, 80) : "同步失败";
+    const reason = error instanceof Error ? error.message.slice(0, 160) : "同步失败";
+    await markError(reason).catch(() => undefined);
     return redirect(`/?ths=sync-failed&reason=${encodeURIComponent(reason)}`);
   }
 }
