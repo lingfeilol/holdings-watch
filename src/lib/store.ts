@@ -262,20 +262,24 @@ export async function saveOauthPending(record: {
   clientId: string;
   verifier: string;
   redirectUri: string;
+  viewerSub: string;
 }): Promise<void> {
   await sql("delete from oauth_pending where created_at < now() - interval '15 minutes'");
   await sql(
-    "insert into oauth_pending (state, client_id, verifier, redirect_uri) values ($1, $2, $3, $4)",
-    [record.state, record.clientId, record.verifier, record.redirectUri],
+    "insert into oauth_pending (state, client_id, verifier, redirect_uri, viewer_sub) values ($1, $2, $3, $4, $5)",
+    [record.state, record.clientId, record.verifier, record.redirectUri, record.viewerSub],
   );
 }
 
-export async function takeOauthPending(state: string) {
+export async function takeOauthPending(state: string, viewerSub: string) {
   const rows = await sql<{
     client_id: string;
     verifier: string;
     redirect_uri: string;
-  }>("delete from oauth_pending where state = $1 returning client_id, verifier, redirect_uri", [state]);
+  }>(
+    "delete from oauth_pending where state = $1 and viewer_sub = $2 returning client_id, verifier, redirect_uri",
+    [state, viewerSub],
+  );
   return rows[0] ?? null;
 }
 

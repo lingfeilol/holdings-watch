@@ -1,8 +1,11 @@
 import { isTradingDay, isTradingSession, quoteSymbol, shanghaiNow } from "@/lib/market";
 import { fetchQuotes } from "@/lib/quotes";
+import { requireViewer } from "@/lib/http";
 import { activeHoldings, brokerConnected, getJobState, getSettings, listAlerts, listReports, toPublicSettings } from "@/lib/store";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const viewer = await requireViewer(request);
+  if (viewer instanceof Response) return viewer;
   const clock = shanghaiNow();
   const [settings, book, connected, job, alerts, reports] = await Promise.all([
     getSettings(),
@@ -44,5 +47,5 @@ export async function GET() {
     },
     alerts,
     reports,
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

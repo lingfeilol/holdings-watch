@@ -1,3 +1,14 @@
+import { requireIdentity } from "../../cursor/identity";
+
+export async function requireViewer(request: Request, options: { write?: boolean } = {}) {
+  const identity = await requireIdentity(request);
+  if (identity instanceof Response) return identity;
+  if (options.write && identity.stage === "preview") {
+    return Response.json({ error: "预览环境不能改动数据" }, { status: 403 });
+  }
+  return identity;
+}
+
 export function rejectCrossSite(request: Request): Response | null {
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") {

@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { readOrigin, rejectCrossSite } from "@/lib/http";
+import { readOrigin, rejectCrossSite, requireViewer } from "@/lib/http";
 import { saveOauthPending } from "@/lib/store";
 import { authorizeUrl, createPkce, registerClient } from "@/lib/tzzb";
 
 export async function POST(request: Request) {
+  const viewer = await requireViewer(request, { write: true });
+  if (viewer instanceof Response) return viewer;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const origin = readOrigin(request);
@@ -13,7 +15,7 @@ export async function POST(request: Request) {
     const clientId = await registerClient(redirectUri);
     const pkce = createPkce();
     const state = randomBytes(24).toString("hex");
-    await saveOauthPending({ state, clientId, verifier: pkce.verifier, redirectUri });
+    await saveOauthPending({ state, clientId, verifier: pkce.verifier, redirectUri, viewerSub: viewer.sub });
     return Response.json({
       url: authorizeUrl({ clientId, redirectUri, state, challenge: pkce.challenge }),
     });

@@ -1,9 +1,11 @@
-import { rejectCrossSite } from "@/lib/http";
+import { rejectCrossSite, requireViewer } from "@/lib/http";
 import { marketOf } from "@/lib/market";
 import { fetchQuotes } from "@/lib/quotes";
 import { addManualHolding, deleteManualHolding } from "@/lib/store";
 
 export async function POST(request: Request) {
+  const viewer = await requireViewer(request, { write: true });
+  if (viewer instanceof Response) return viewer;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const body = (await request.json()) as { code?: string; shares?: number; costPrice?: number | null };
@@ -24,6 +26,8 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const viewer = await requireViewer(request, { write: true });
+  if (viewer instanceof Response) return viewer;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const body = (await request.json()) as { id?: string };

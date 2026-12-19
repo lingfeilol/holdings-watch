@@ -1,14 +1,18 @@
-import { rejectCrossSite } from "@/lib/http";
+import { rejectCrossSite, requireViewer } from "@/lib/http";
 import { parseReportTime } from "@/lib/market";
 import { assertWebhook } from "@/lib/notify";
 import { getSettings, saveSettings, toPublicSettings } from "@/lib/store";
 import type { Settings } from "@/lib/types";
 
-export async function GET() {
-  return Response.json(toPublicSettings(await getSettings()));
+export async function GET(request: Request) {
+  const viewer = await requireViewer(request);
+  if (viewer instanceof Response) return viewer;
+  return Response.json(toPublicSettings(await getSettings()), { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function PUT(request: Request) {
+  const viewer = await requireViewer(request, { write: true });
+  if (viewer instanceof Response) return viewer;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const body = (await request.json()) as Record<string, unknown>;

@@ -1,8 +1,10 @@
-import { rejectCrossSite } from "@/lib/http";
+import { rejectCrossSite, requireViewer } from "@/lib/http";
 import { deliver } from "@/lib/notify";
 import { getSettings } from "@/lib/store";
 
 export async function POST(request: Request) {
+  const viewer = await requireViewer(request, { write: true });
+  if (viewer instanceof Response) return viewer;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const settings = await getSettings();
