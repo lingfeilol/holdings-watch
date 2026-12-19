@@ -4,7 +4,7 @@ import { readBrokerToken, saveBrokerToken } from "./store";
 import type { Holding } from "./types";
 
 const ORIGIN = "https://tzzb.10jqka.com.cn";
-const MCP_URL = `${ORIGIN}/mcp`;
+const MCP_RESOURCE = `${ORIGIN}/mcp`;
 const SCOPE = "tools.read";
 
 export class BrokerError extends Error {}
@@ -49,7 +49,7 @@ export function authorizeUrl(input: {
   url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", input.redirectUri);
   url.searchParams.set("scope", SCOPE);
-  url.searchParams.set("resource", MCP_URL);
+  url.searchParams.set("resource", MCP_RESOURCE);
   url.searchParams.set("state", input.state);
   url.searchParams.set("code_challenge", input.challenge);
   url.searchParams.set("code_challenge_method", "S256");
@@ -57,7 +57,7 @@ export function authorizeUrl(input: {
 }
 
 async function exchange(clientId: string, params: Record<string, string>) {
-  const body = new URLSearchParams({ client_id: clientId, resource: MCP_URL, ...params });
+  const body = new URLSearchParams({ client_id: clientId, resource: MCP_RESOURCE, ...params });
   const response = await fetch(`${ORIGIN}/oauth2/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -124,16 +124,22 @@ async function accessToken(forceRefresh = false): Promise<string> {
 type McpSession = {
   token: string;
   sessionId: string | null;
+  protocolVersion: string;
 };
 
-async function mcpPost(session: McpSession, payload: unknown): Promise<unknown> {
+async function mcpPost(
+  session: McpSession,
+  payload: unknown,
+  options: { notification?: boolean; id?: number } = {},
+): Promise<unknown> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${session.token}`,
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
+    "MCP-Protocol-Version": session.protocolVersion,
   };
   if (session.sessionId) headers["Mcp-Session-Id"] = session.sessionId;
-  const response = await fetch(MCP_URL, {
+  const response = await fetch(MCP_RESOURCE, {
     method: "POST",
     headers,
     body: JSON.stringify(payload),
@@ -143,45 +149,65 @@ async function mcpPost(session: McpSession, payload: unknown): Promise<unknown> 
   if (nextSession) session.sessionId = nextSession;
   if (response.status === 401) throw new BrokerError("投资账本授权失效");
   if (!response.ok) throw new BrokerError("投资账本查询失败");
+  if (options.notification) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
   const text = await response.text();
-  return parseMcpBody(text);
+  return parseMcpBody(text, options.id);
 }
 
-function parseMcpBody(text: string): unknown {
+function parseMcpBody(text: string, id?: number): unknown {
   const trimmed = text.trim();
+  if (!trimmed) throw new BrokerError("投资账本返回了空响应");
   if (trimmed.startsWith("{")) return JSON.parse(trimmed);
-  const dataLines = trimmed
-    .split("\n")
+  const messages = trimmed
+    .split(/\r?\n/)
     .filter((line) => line.startsWith("data:"))
     .map((line) => line.slice(5).trim())
-    .filter(Boolean);
-  if (dataLines.length === 0) throw new BrokerError("投资账本返回了无法识别的数据");
-  return JSON.parse(dataLines[dataLines.length - 1]);
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { id?: number });
+  if (messages.length === 0) throw new BrokerError("投资账本返回了无法识别的数据");
+  if (id !== undefined) {
+    const matched = messages.find((message) => message.id === id);
+    if (matched) return matched;
+  }
+  return messages[messages.length - 1];
 }
 
 async function openSession(token: string): Promise<McpSession> {
-  const session: McpSession = { token, sessionId: null };
-  await mcpPost(session, {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "initialize",
-    params: {
-      protocolVersion: "2025-03-26",
-      capabilities: {},
-      clientInfo: { name: "holdings-watch", version: "0.1.0" },
+  const session: McpSession = { token, sessionId: null, protocolVersion: "2025-03-26" };
+  const initialized = (await mcpPost(
+    session,
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: session.protocolVersion,
+        capabilities: {},
+        clientInfo: { name: "holdings-watch", version: "0.1.0" },
+      },
     },
-  });
-  await mcpPost(session, { jsonrpc: "2.0", method: "notifications/initialized" });
+    { id: 1 },
+  )) as { result?: { protocolVersion?: string } };
+  if (initialized.result?.protocolVersion) session.protocolVersion = initialized.result.protocolVersion;
+  await mcpPost(session, { jsonrpc: "2.0", method: "notifications/initialized" }, { notification: true });
   return session;
 }
 
 async function callTool(session: McpSession, name: string, args: Record<string, string>): Promise<Record<string, unknown>> {
-  const payload = (await mcpPost(session, {
-    jsonrpc: "2.0",
-    id: Date.now(),
-    method: "tools/call",
-    params: { name, arguments: args },
-  })) as {
+  const id = Date.now();
+  const payload = (await mcpPost(
+    session,
+    {
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name, arguments: args },
+    },
+    { id },
+  )) as {
     error?: { message?: string };
     result?: {
       isError?: boolean;
@@ -213,22 +239,38 @@ function numberOf(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function stockCode(value: unknown): string {
+  const digits = textOf(value).replace(/\D/g, "");
+  return digits.length >= 6 ? digits.slice(-6) : "";
+}
+
+function positionArgs(param: "fundKey" | "manualId" | "rzrqFundKey", id: string): Record<string, string> {
+  return {
+    fundKey: param === "fundKey" ? id : "",
+    manualId: param === "manualId" ? id : "",
+    rzrqFundKey: param === "rzrqFundKey" ? id : "",
+  };
+}
+
 async function fetchHoldings(token: string): Promise<Holding[]> {
   const session = await openSession(token);
   const accounts = await callTool(session, "promptAccountSelection", { scope: "all" });
-  const groups: { key: string; param: string; label: string }[] = [
+  const groups: { key: string; param: "fundKey" | "manualId" | "rzrqFundKey"; label: string }[] = [
     { key: "fund_key", param: "fundKey", label: "普通账户" },
     { key: "manual_id", param: "manualId", label: "手工账户" },
+    { key: "rzrq_fund_key", param: "rzrqFundKey", label: "融资融券账户" },
   ];
   const holdings: Holding[] = [];
+  let accountCount = 0;
   for (const group of groups) {
     for (const row of asRows(accounts[group.key])) {
       const id = textOf(row.id);
       if (!id) continue;
+      accountCount += 1;
       const accountName = textOf(row.name) || group.label;
-      const data = await callTool(session, "queryStockPosition", { [group.param]: id });
+      const data = await callTool(session, "queryStockPosition", positionArgs(group.param, id));
       for (const item of asRows(data.holdings)) {
-        const code = textOf(item.stockCode);
+        const code = stockCode(item.stockCode);
         const shares = numberOf(item.holdQuantity) ?? 0;
         if (!/^\d{6}$/.test(code) || shares <= 0) continue;
         holdings.push({
@@ -244,16 +286,21 @@ async function fetchHoldings(token: string): Promise<Holding[]> {
       }
     }
   }
+  if (accountCount === 0) throw new BrokerError("授权成功，但没有读到股票账本。请确认投资账本里已有账户。");
   if (holdings.length === 0) throw new BrokerError("账本里没有可监控的沪深持仓。请先在投资账本 App 上传同步。");
   return holdings;
 }
 
+async function readLedgerHoldings(token: string): Promise<Holding[]> {
+  return fetchHoldings(token);
+}
+
 export async function syncLedgerHoldings(): Promise<Holding[]> {
   try {
-    return await fetchHoldings(await accessToken());
+    return await readLedgerHoldings(await accessToken());
   } catch (error) {
     if (error instanceof BrokerError && error.message.includes("授权")) {
-      return fetchHoldings(await accessToken(true));
+      return readLedgerHoldings(await accessToken(true));
     }
     throw error;
   }

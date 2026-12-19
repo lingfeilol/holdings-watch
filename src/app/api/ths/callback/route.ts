@@ -1,15 +1,17 @@
 import { replaceTzzbHoldings, takeOauthPending } from "@/lib/store";
 import { finishAuthorization, syncLedgerHoldings } from "@/lib/tzzb";
 
+function redirect(path: string) {
+  return new Response(null, { status: 302, headers: { Location: path } });
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
   const failed = url.searchParams.get("error");
   const pending = state ? await takeOauthPending(state) : null;
-  if (failed || !pending || !code) {
-    return new Response(null, { status: 302, headers: { Location: "/?ths=failed" } });
-  }
+  if (failed || !pending || !code) return redirect("/?ths=failed");
   try {
     await finishAuthorization({
       clientId: pending.client_id,
@@ -17,10 +19,15 @@ export async function GET(request: Request) {
       verifier: pending.verifier,
       redirectUri: pending.redirect_uri,
     });
+  } catch {
+    return redirect("/?ths=failed");
+  }
+  try {
     const holdings = await syncLedgerHoldings();
     await replaceTzzbHoldings(holdings);
-    return new Response(null, { status: 302, headers: { Location: "/?ths=ok" } });
-  } catch {
-    return new Response(null, { status: 302, headers: { Location: "/?ths=sync-failed" } });
+    return redirect("/?ths=ok");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.slice(0, 80) : "同步失败";
+    return redirect(`/?ths=sync-failed&reason=${encodeURIComponent(reason)}`);
   }
 }

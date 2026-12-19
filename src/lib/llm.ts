@@ -1,4 +1,4 @@
-const DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1";
+const DEFAULT_LLM_BASE_URL = "https://api.deepseek.com/v1";
 
 function isPrivateHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
@@ -29,5 +29,10 @@ export function llmBaseUrl(): string | null {
 }
 
 export function llmModel(fallback: string): string {
-  return process.env.LLM_MODEL?.trim() || fallback;
+  const configured = process.env.LLM_MODEL?.trim() || fallback;
+  const base = llmBaseUrl() ?? "";
+  if (!process.env.LLM_MODEL?.trim() && configured === "gpt-4o-mini" && base.includes("api.deepseek.com")) {
+    return "deepseek-chat";
+  }
+  return configured;
 }

@@ -69,13 +69,14 @@ export function Dashboard() {
   }, []);
 
   const ths = params.get("ths");
+  const reason = (params.get("reason") ?? "").replace(/[<>]/g, "").slice(0, 80);
   const authNotice =
     ths === "ok"
       ? "同花顺投资账本已连接，持仓已同步。"
       : ths === "failed"
         ? "授权没有完成，可以再试一次。"
         : ths === "sync-failed"
-          ? "授权成功，但持仓同步失败。请确认投资账本已上传最新持仓。"
+          ? `授权成功，但持仓同步失败。${reason || "请再点一次同步持仓。"}`
           : null;
 
   async function run(path: string, label: string) {

@@ -173,7 +173,7 @@ export function SettingsForm() {
           <section className="space-y-4">
             <h2 className="text-lg font-medium">提醒通道</h2>
             <p className="text-sm text-muted-foreground">
-              飞书和钉钉用群自定义机器人。微信可以填企业微信群机器人，或 PushPlus 令牌推到个人微信。地址只保存在服务端，页面只显示是否已配置。
+              飞书和钉钉用群自定义机器人的 Webhook。开发者后台的 App ID 和 App Secret 不能代替这个地址。微信可以填企业微信群机器人，或 PushPlus 令牌推到个人微信。地址只保存在服务端，页面只显示是否已配置。
             </p>
             <Channel
               label="飞书机器人 Webhook"
