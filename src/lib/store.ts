@@ -14,6 +14,7 @@ type SettingsRow = {
   send_quiet_digest: boolean;
   open_auction_enabled: boolean;
   close_auction_enabled: boolean;
+  llm_share_holdings: boolean;
   feishu_webhook: string | null;
   wecom_webhook: string | null;
   dingtalk_webhook: string | null;
@@ -52,6 +53,7 @@ function mapSettings(row: SettingsRow): Settings {
     sendQuietDigest: row.send_quiet_digest,
     openAuctionEnabled: row.open_auction_enabled,
     closeAuctionEnabled: row.close_auction_enabled,
+    llmShareHoldings: row.llm_share_holdings,
     feishuWebhook: row.feishu_webhook ?? "",
     wecomWebhook: row.wecom_webhook ?? "",
     dingtalkWebhook: row.dingtalk_webhook ?? "",
@@ -74,6 +76,7 @@ export function toPublicSettings(settings: Settings): PublicSettings {
     sendQuietDigest: settings.sendQuietDigest,
     openAuctionEnabled: settings.openAuctionEnabled,
     closeAuctionEnabled: settings.closeAuctionEnabled,
+    llmShareHoldings: settings.llmShareHoldings,
     llmBaseUrl: settings.llmBaseUrl,
     llmModel: llmModel(settings.llmModel),
     updatedAt: settings.updatedAt,
@@ -116,13 +119,14 @@ export async function saveSettings(patch: Partial<Settings> & { clear?: string[]
       send_quiet_digest = $7,
       open_auction_enabled = $8,
       close_auction_enabled = $9,
-      feishu_webhook = $10,
-      wecom_webhook = $11,
-      dingtalk_webhook = $12,
-      dingtalk_secret = $13,
-      pushplus_token = $14,
-      llm_base_url = $15,
-      llm_model = $16,
+      llm_share_holdings = $10,
+      feishu_webhook = $11,
+      wecom_webhook = $12,
+      dingtalk_webhook = $13,
+      dingtalk_secret = $14,
+      pushplus_token = $15,
+      llm_base_url = $16,
+      llm_model = $17,
       updated_at = now()
     where id = 1`,
     [
@@ -135,6 +139,7 @@ export async function saveSettings(patch: Partial<Settings> & { clear?: string[]
       next.sendQuietDigest,
       next.openAuctionEnabled,
       next.closeAuctionEnabled,
+      next.llmShareHoldings,
       next.feishuWebhook || null,
       next.wecomWebhook || null,
       next.dingtalkWebhook || null,
@@ -302,9 +307,11 @@ export async function getJobState() {
     last_report_date: string | null;
     last_open_auction_date: string | null;
     last_close_auction_date: string | null;
+    last_manual_monitor_at: string | Date | null;
+    last_manual_auction_at: string | Date | null;
     last_error: string | null;
   }>(
-    "select last_monitor_at, last_monitor_summary, last_report_date, last_open_auction_date, last_close_auction_date, last_error from job_state where id = 1",
+    "select last_monitor_at, last_monitor_summary, last_report_date, last_open_auction_date, last_close_auction_date, last_manual_monitor_at, last_manual_auction_at, last_error from job_state where id = 1",
   );
   return rows[0] ?? null;
 }
@@ -314,6 +321,14 @@ export async function markMonitor(summary: string, error: string | null): Promis
     "update job_state set last_monitor_at = now(), last_monitor_summary = $1, last_error = $2 where id = 1",
     [summary, error],
   );
+}
+
+export async function markManualMonitor(): Promise<void> {
+  await sql("update job_state set last_manual_monitor_at = now() where id = 1");
+}
+
+export async function markManualAuction(): Promise<void> {
+  await sql("update job_state set last_manual_auction_at = now() where id = 1");
 }
 
 export async function markReport(date: string, error: string | null): Promise<void> {

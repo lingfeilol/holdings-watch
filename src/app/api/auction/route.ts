@@ -1,5 +1,5 @@
 import { rejectCrossSite, requireViewer } from "@/lib/http";
-import { runAuction } from "@/lib/jobs";
+import { MonitorBusyError, runAuction } from "@/lib/jobs";
 import type { AuctionPhase } from "@/lib/market";
 
 export async function POST(request: Request) {
@@ -15,9 +15,10 @@ export async function POST(request: Request) {
     const result = await runAuction(phase as AuctionPhase, { manual: true });
     return Response.json(result);
   } catch (error) {
+    const status = error instanceof MonitorBusyError ? error.status : 500;
     return Response.json(
       { error: error instanceof Error ? error.message : "竞价分析失败" },
-      { status: 500 },
+      { status },
     );
   }
 }

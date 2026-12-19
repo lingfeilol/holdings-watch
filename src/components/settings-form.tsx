@@ -17,6 +17,7 @@ type Settings = {
   sendQuietDigest: boolean;
   openAuctionEnabled: boolean;
   closeAuctionEnabled: boolean;
+  llmShareHoldings: boolean;
   llmModel: string;
   feishuConfigured: boolean;
   wecomConfigured: boolean;
@@ -186,9 +187,14 @@ export function SettingsForm() {
                 <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
               </select>
             </Field>
+            <Toggle
+              label="允许把持仓摘要发给模型"
+              checked={settings.llmShareHoldings}
+              onChange={(llmShareHoldings) => setSettings({ ...settings, llmShareHoldings })}
+            />
             <p className="text-sm text-muted-foreground">
               {settings.llmConfigured
-                ? "已配置模型密钥。默认使用 DeepSeek Flash，盘中检查和日报都会按这个模型写观察。接口地址只使用服务器上的 LLM_BASE_URL。"
+                ? "已配置模型密钥。默认仍只用规则观察。打开上面的开关后，才会把摘要发给模型；发送前会去掉股票名称和代码，改成持仓编号。接口地址只使用服务器上的 LLM_BASE_URL。"
                 : "还没有模型密钥。盘中检查会先用行情、量能、均线和板块做规则观察。请在服务器环境变量里填写 LLM_API_KEY。"}
             </p>
           </section>

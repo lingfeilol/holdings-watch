@@ -1,5 +1,6 @@
 import { analyzeAuction, auctionDigest } from "./auction";
 import { completeChat } from "./llm";
+import { redactHoldings } from "./privacy";
 import { auctionWindow, isTradingDay, isTradingSession, parseReportTime, quoteSymbol, shanghaiNow, type AuctionPhase } from "./market";
 import { deliver } from "./notify";
 import { fetchQuotes } from "./quotes";
@@ -14,6 +15,8 @@ import {
   latestReportAt,
   markAuction,
   markError,
+  markManualAuction,
+  markManualMonitor,
   markMonitor,
   markReport,
   pruneAlerts,
@@ -57,13 +60,21 @@ function ruleOpinion(holdings: Holding[], tapes: Map<string, TapeView>): string 
 const TRADER_PROMPT =
   "你是A股盘中操盘观察助手。只能使用用户给出的价格、成交、换手、涨跌差、均线、成本和板块数字，不要编造新闻、财务、目标价或未提供的行情。逐只给出：量能是否放量、换手是否异常、涨跌相对昨日、上证和所属市场指数的强弱、是否跌破或站上成本线、五日线和十日线、是否与上证和当前跟随板块及板块龙头共振、操作意见。操作意见只能是持有观察、减仓警惕、不宜追高、等待确认之一。信号互相矛盾时明确写先观察。不要给出具体买卖数量。结尾写明不构成投资建议。";
 
-async function traderOpinion(digest: string, model: string, sample: boolean): Promise<string | null> {
+async function traderOpinion(
+  digest: string,
+  model: string,
+  sample: boolean,
+  holdings: Holding[],
+  share: boolean,
+): Promise<string | null> {
+  if (!share) return null;
+  const redacted = redactHoldings(`${sample ? "这些是示例持仓，不是用户真实账户。\n" : ""}${digest}`, holdings);
   const text = await completeChat({
     model,
     system: TRADER_PROMPT,
-    user: `${sample ? "这些是示例持仓，不是用户真实账户。\n" : ""}${digest}`,
+    user: redacted.text,
   });
-  return text ? `操盘观察：\n${text}` : null;
+  return text ? `操盘观察：\n${redacted.restore(text)}` : null;
 }
 
 async function refreshLedgerIfConnected(): Promise<string | null> {
@@ -77,7 +88,38 @@ async function refreshLedgerIfConnected(): Promise<string | null> {
   }
 }
 
+export class MonitorBusyError extends Error {
+  status = 429;
+}
+
+const MANUAL_CHECK_COOLDOWN_MS = 60_000;
+
+async function rejectIfCoolingDown(last: string | Date | null | undefined, message: string): Promise<void> {
+  if (!last) return;
+  const at = new Date(last).getTime();
+  if (Number.isFinite(at) && Date.now() - at < MANUAL_CHECK_COOLDOWN_MS) {
+    throw new MonitorBusyError(message);
+  }
+}
+
+let monitorInFlight = false;
+
 export async function runMonitor(options: { manual?: boolean; notify?: boolean } = {}) {
+  if (monitorInFlight) throw new MonitorBusyError("检查正在进行，请稍后再试。");
+  monitorInFlight = true;
+  try {
+    return await runMonitorNow(options);
+  } finally {
+    monitorInFlight = false;
+  }
+}
+
+async function runMonitorNow(options: { manual?: boolean; notify?: boolean }) {
+  if (options.manual) {
+    const state = await getJobState();
+    await rejectIfCoolingDown(state?.last_manual_monitor_at, "检查刚做过，请一分钟后再试。");
+    await markManualMonitor();
+  }
   const settings = await getSettings();
   const clock = shanghaiNow();
   const ledgerError = await refreshLedgerIfConnected();
@@ -96,7 +138,7 @@ export async function runMonitor(options: { manual?: boolean; notify?: boolean }
     ? `上证指数 ${market.index.price.toFixed(2)}，${pct(market.index.changePct)}`
     : "上证指数暂不可用";
   const digest = tapeDigest(holdings, tapes);
-  const opinion = await traderOpinion(digest, settings.llmModel, sample);
+  const opinion = await traderOpinion(digest, settings.llmModel, sample, holdings, settings.llmShareHoldings);
   const lines = [
     `${clock.label} 北京时间`,
     sample ? "当前使用示例持仓，不是你的真实账户。" : "持仓来自已保存的账本或手工记录。",
@@ -234,14 +276,21 @@ export class ReportBusyError extends Error {
   status = 429;
 }
 
-async function llmReport(base: string, settings: { llmModel: string }): Promise<string | null> {
-  return completeChat({
+async function llmReport(
+  base: string,
+  settings: { llmModel: string; llmShareHoldings: boolean },
+  holdings: Holding[],
+): Promise<string | null> {
+  if (!settings.llmShareHoldings) return null;
+  const redacted = redactHoldings(base, holdings);
+  const text = await completeChat({
     model: settings.llmModel,
     system:
       "你是A股持仓复盘助手。只能使用用户给出的数字，不要编造价格、新闻或财务数据。输出中文，包含：今日风向、量能与换手、五日线和十日线、相对成本、相对上证和所属市场指数、跟随板块与龙头是否共振、集中度、明日观察点。明确说明不构成投资建议。",
-    user: base,
+    user: redacted.text,
     timeoutMs: 45000,
   });
+  return text ? redacted.restore(text) : null;
 }
 
 export async function runDailyReport(options: { manual?: boolean } = {}) {
@@ -262,7 +311,7 @@ export async function runDailyReport(options: { manual?: boolean } = {}) {
     const quotes = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
     const tapes = await analyzeTape(holdings, market.quotes, market.indices);
     const base = `${ruleReport(holdings, quotes, market.index, sample)}\n\n盘口数据：\n${tapeDigest(holdings, tapes)}`;
-    const generated = await llmReport(base, settings);
+    const generated = await llmReport(base, settings, holdings);
     const body = [
       `${clock.date} 持股风向`,
       generated ?? base,
@@ -300,6 +349,11 @@ export async function runAuction(phase: AuctionPhase, options: { manual?: boolea
   if (auctionInFlight) throw new Error("竞价分析正在进行，请稍后再试。");
   auctionInFlight = true;
   try {
+    if (options.manual) {
+      const state = await getJobState();
+      await rejectIfCoolingDown(state?.last_manual_auction_at, "竞价分析刚做过，请一分钟后再试。");
+      await markManualAuction();
+    }
     const settings = await getSettings();
     const clock = shanghaiNow();
     const ledgerError = await refreshLedgerIfConnected();
@@ -307,11 +361,16 @@ export async function runAuction(phase: AuctionPhase, options: { manual?: boolea
     const market = await fetchQuotes(holdings);
     const auction = await analyzeAuction(phase, holdings, market.quotes, market.index);
     const digest = auctionDigest(phase, auction.views, auction.indexLine);
-    const generated = await completeChat({
-      model: settings.llmModel,
-      system: AUCTION_PROMPT,
-      user: `${sample ? "这些是示例持仓，不是用户真实账户。\n" : ""}${phase === "open" ? "这是早盘集合竞价结果。\n" : "这是尾盘集合竞价结果。\n"}${digest}`,
-    });
+    const auctionPrompt = `${sample ? "这些是示例持仓，不是用户真实账户。\n" : ""}${phase === "open" ? "这是早盘集合竞价结果。\n" : "这是尾盘集合竞价结果。\n"}${digest}`;
+    const redacted = settings.llmShareHoldings ? redactHoldings(auctionPrompt, holdings) : null;
+    const generatedRaw = redacted
+      ? await completeChat({
+          model: settings.llmModel,
+          system: AUCTION_PROMPT,
+          user: redacted.text,
+        })
+      : null;
+    const generated = generatedRaw && redacted ? redacted.restore(generatedRaw) : null;
     const title = phase === "open" ? "早盘集合竞价" : "尾盘集合竞价";
     const lines = [
       `${clock.label} 北京时间`,

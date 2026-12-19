@@ -87,6 +87,7 @@ export type Settings = {
   sendQuietDigest: boolean;
   openAuctionEnabled: boolean;
   closeAuctionEnabled: boolean;
+  llmShareHoldings: boolean;
   feishuWebhook: string;
   wecomWebhook: string;
   dingtalkWebhook: string;
