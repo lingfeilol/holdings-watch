@@ -1,0 +1,359 @@
+import { sql } from "./db";
+import { maskSecret } from "./http";
+import { SAMPLE_HOLDINGS } from "./sample";
+import type { AlertRecord, Holding, PublicSettings, ReportRecord, Settings } from "./types";
+
+type SettingsRow = {
+  monitor_enabled: boolean;
+  monitor_interval_minutes: number;
+  trading_hours_only: boolean;
+  daily_report_enabled: boolean;
+  daily_report_time: string;
+  alert_change_pct: string | number;
+  send_quiet_digest: boolean;
+  feishu_webhook: string | null;
+  wecom_webhook: string | null;
+  dingtalk_webhook: string | null;
+  dingtalk_secret: string | null;
+  pushplus_token: string | null;
+  llm_base_url: string;
+  llm_model: string;
+  updated_at: string | Date;
+};
+
+type HoldingRow = {
+  id: string;
+  source: Holding["source"];
+  account_name: string | null;
+  code: string;
+  name: string;
+  market: Holding["market"];
+  shares: string | number;
+  cost_price: string | number | null;
+};
+
+function num(value: string | number | null | undefined): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function mapSettings(row: SettingsRow): Settings {
+  return {
+    monitorEnabled: row.monitor_enabled,
+    monitorIntervalMinutes: Number(row.monitor_interval_minutes),
+    tradingHoursOnly: row.trading_hours_only,
+    dailyReportEnabled: row.daily_report_enabled,
+    dailyReportTime: row.daily_report_time,
+    alertChangePct: Number(row.alert_change_pct),
+    sendQuietDigest: row.send_quiet_digest,
+    feishuWebhook: row.feishu_webhook ?? "",
+    wecomWebhook: row.wecom_webhook ?? "",
+    dingtalkWebhook: row.dingtalk_webhook ?? "",
+    dingtalkSecret: row.dingtalk_secret ?? "",
+    pushplusToken: row.pushplus_token ?? "",
+    llmBaseUrl: row.llm_base_url,
+    llmModel: row.llm_model,
+    updatedAt: new Date(row.updated_at).toISOString(),
+  };
+}
+
+export function toPublicSettings(settings: Settings): PublicSettings {
+  return {
+    monitorEnabled: settings.monitorEnabled,
+    monitorIntervalMinutes: settings.monitorIntervalMinutes,
+    tradingHoursOnly: settings.tradingHoursOnly,
+    dailyReportEnabled: settings.dailyReportEnabled,
+    dailyReportTime: settings.dailyReportTime,
+    alertChangePct: settings.alertChangePct,
+    sendQuietDigest: settings.sendQuietDigest,
+    llmBaseUrl: settings.llmBaseUrl,
+    llmModel: settings.llmModel,
+    updatedAt: settings.updatedAt,
+    feishuConfigured: settings.feishuWebhook !== "",
+    wecomConfigured: settings.wecomWebhook !== "",
+    dingtalkConfigured: settings.dingtalkWebhook !== "",
+    pushplusConfigured: settings.pushplusToken !== "",
+    feishuHint: maskSecret(settings.feishuWebhook),
+    wecomHint: maskSecret(settings.wecomWebhook),
+    dingtalkHint: maskSecret(settings.dingtalkWebhook),
+    llmConfigured: Boolean(process.env.LLM_API_KEY?.trim()),
+  };
+}
+
+export async function getSettings(): Promise<Settings> {
+  const rows = await sql<SettingsRow>("select * from settings where id = 1");
+  if (!rows[0]) throw new Error("设置尚未初始化");
+  return mapSettings(rows[0]);
+}
+
+export async function saveSettings(patch: Partial<Settings> & { clear?: string[] }): Promise<Settings> {
+  const current = await getSettings();
+  const next: Settings = { ...current, ...patch };
+  const clear = new Set(patch.clear ?? []);
+  if (clear.has("feishu")) next.feishuWebhook = "";
+  if (clear.has("wecom")) next.wecomWebhook = "";
+  if (clear.has("dingtalk")) {
+    next.dingtalkWebhook = "";
+    next.dingtalkSecret = "";
+  }
+  if (clear.has("pushplus")) next.pushplusToken = "";
+  await sql(
+    `update settings set
+      monitor_enabled = $1,
+      monitor_interval_minutes = $2,
+      trading_hours_only = $3,
+      daily_report_enabled = $4,
+      daily_report_time = $5,
+      alert_change_pct = $6,
+      send_quiet_digest = $7,
+      feishu_webhook = $8,
+      wecom_webhook = $9,
+      dingtalk_webhook = $10,
+      dingtalk_secret = $11,
+      pushplus_token = $12,
+      llm_base_url = $13,
+      llm_model = $14,
+      updated_at = now()
+    where id = 1`,
+    [
+      next.monitorEnabled,
+      next.monitorIntervalMinutes,
+      next.tradingHoursOnly,
+      next.dailyReportEnabled,
+      next.dailyReportTime,
+      next.alertChangePct,
+      next.sendQuietDigest,
+      next.feishuWebhook || null,
+      next.wecomWebhook || null,
+      next.dingtalkWebhook || null,
+      next.dingtalkSecret || null,
+      next.pushplusToken || null,
+      next.llmBaseUrl,
+      next.llmModel,
+    ],
+  );
+  return getSettings();
+}
+
+function mapHolding(row: HoldingRow): Holding {
+  return {
+    id: row.id,
+    source: row.source,
+    accountName: row.account_name,
+    code: row.code,
+    name: row.name,
+    market: row.market,
+    shares: Number(row.shares),
+    costPrice: num(row.cost_price),
+  };
+}
+
+export async function listStoredHoldings(): Promise<Holding[]> {
+  const rows = await sql<HoldingRow>(
+    "select id, source, account_name, code, name, market, shares, cost_price from holdings order by code",
+  );
+  return rows.map(mapHolding);
+}
+
+export async function activeHoldings(): Promise<{ holdings: Holding[]; sample: boolean; connected: boolean }> {
+  const stored = await listStoredHoldings();
+  const live = stored.filter((item) => item.source === "tzzb" || item.source === "manual");
+  const connected = stored.some((item) => item.source === "tzzb");
+  if (live.length > 0) return { holdings: live, sample: false, connected };
+  return { holdings: SAMPLE_HOLDINGS, sample: true, connected: false };
+}
+
+export async function replaceTzzbHoldings(holdings: Holding[]): Promise<void> {
+  await sql("delete from holdings where source = 'tzzb'");
+  for (const holding of holdings) {
+    await sql(
+      `insert into holdings (id, source, account_name, code, name, market, shares, cost_price, updated_at)
+       values ($1, 'tzzb', $2, $3, $4, $5, $6, $7, now())`,
+      [
+        holding.id,
+        holding.accountName,
+        holding.code,
+        holding.name,
+        holding.market,
+        holding.shares,
+        holding.costPrice,
+      ],
+    );
+  }
+}
+
+export async function addManualHolding(input: {
+  code: string;
+  name: string;
+  market: Holding["market"];
+  shares: number;
+  costPrice: number | null;
+}): Promise<void> {
+  const id = `manual-${input.code}-${Date.now()}`;
+  await sql(
+    `insert into holdings (id, source, account_name, code, name, market, shares, cost_price)
+     values ($1, 'manual', '手工持仓', $2, $3, $4, $5, $6)`,
+    [id, input.code, input.name, input.market, input.shares, input.costPrice],
+  );
+}
+
+export async function deleteManualHolding(id: string): Promise<void> {
+  await sql("delete from holdings where id = $1 and source = 'manual'", [id]);
+}
+
+export async function brokerConnected(): Promise<boolean> {
+  const rows = await sql<{ id: number }>("select id from broker_tokens where id = 1");
+  return rows.length > 0;
+}
+
+export async function saveBrokerToken(record: {
+  clientId: string;
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: Date | null;
+  redirectUri: string;
+}): Promise<void> {
+  await sql(
+    `insert into broker_tokens (id, client_id, access_token, refresh_token, expires_at, redirect_uri)
+     values (1, $1, $2, $3, $4, $5)
+     on conflict (id) do update set
+       client_id = excluded.client_id,
+       access_token = excluded.access_token,
+       refresh_token = excluded.refresh_token,
+       expires_at = excluded.expires_at,
+       redirect_uri = excluded.redirect_uri`,
+    [record.clientId, record.accessToken, record.refreshToken, record.expiresAt, record.redirectUri],
+  );
+}
+
+export async function readBrokerToken(): Promise<{
+  clientId: string;
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: Date | null;
+  redirectUri: string;
+} | null> {
+  const rows = await sql<{
+    client_id: string;
+    access_token: string;
+    refresh_token: string | null;
+    expires_at: string | Date | null;
+    redirect_uri: string;
+  }>("select client_id, access_token, refresh_token, expires_at, redirect_uri from broker_tokens where id = 1");
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    clientId: row.client_id,
+    accessToken: row.access_token,
+    refreshToken: row.refresh_token,
+    expiresAt: row.expires_at ? new Date(row.expires_at) : null,
+    redirectUri: row.redirect_uri,
+  };
+}
+
+export async function clearBroker(): Promise<void> {
+  await sql("delete from broker_tokens where id = 1");
+  await sql("delete from holdings where source = 'tzzb'");
+}
+
+export async function saveOauthPending(record: {
+  state: string;
+  clientId: string;
+  verifier: string;
+  redirectUri: string;
+}): Promise<void> {
+  await sql("delete from oauth_pending where created_at < now() - interval '15 minutes'");
+  await sql(
+    "insert into oauth_pending (state, client_id, verifier, redirect_uri) values ($1, $2, $3, $4)",
+    [record.state, record.clientId, record.verifier, record.redirectUri],
+  );
+}
+
+export async function takeOauthPending(state: string) {
+  const rows = await sql<{
+    client_id: string;
+    verifier: string;
+    redirect_uri: string;
+  }>("delete from oauth_pending where state = $1 returning client_id, verifier, redirect_uri", [state]);
+  return rows[0] ?? null;
+}
+
+export async function getJobState() {
+  const rows = await sql<{
+    last_monitor_at: string | Date | null;
+    last_monitor_summary: string | null;
+    last_report_date: string | null;
+    last_error: string | null;
+  }>("select last_monitor_at, last_monitor_summary, last_report_date, last_error from job_state where id = 1");
+  return rows[0] ?? null;
+}
+
+export async function markMonitor(summary: string, error: string | null): Promise<void> {
+  await sql(
+    "update job_state set last_monitor_at = now(), last_monitor_summary = $1, last_error = $2 where id = 1",
+    [summary, error],
+  );
+}
+
+export async function markReport(date: string, error: string | null): Promise<void> {
+  await sql("update job_state set last_report_date = $1, last_error = $2 where id = 1", [date, error]);
+}
+
+export async function markError(error: string): Promise<void> {
+  await sql("update job_state set last_error = $1 where id = 1", [error]);
+}
+
+export async function insertAlert(alert: AlertRecord): Promise<void> {
+  await sql(
+    "insert into alerts (id, created_at, kind, title, body, delivered) values ($1, $2, $3, $4, $5, $6)",
+    [alert.id, alert.createdAt, alert.kind, alert.title, alert.body, alert.delivered],
+  );
+}
+
+export async function listAlerts(limit = 30): Promise<AlertRecord[]> {
+  const rows = await sql<{
+    id: string;
+    created_at: string | Date;
+    kind: string;
+    title: string;
+    body: string;
+    delivered: string;
+  }>("select id, created_at, kind, title, body, delivered from alerts order by created_at desc limit $1", [limit]);
+  return rows.map((row) => ({
+    id: row.id,
+    createdAt: new Date(row.created_at).toISOString(),
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    delivered: row.delivered,
+  }));
+}
+
+export async function insertReport(report: ReportRecord): Promise<void> {
+  await sql(
+    "insert into reports (id, created_at, report_date, title, body, source) values ($1, $2, $3, $4, $5, $6)",
+    [report.id, report.createdAt, report.reportDate, report.title, report.body, report.source],
+  );
+}
+
+export async function listReports(limit = 20): Promise<ReportRecord[]> {
+  const rows = await sql<{
+    id: string;
+    created_at: string | Date;
+    report_date: string;
+    title: string;
+    body: string;
+    source: string;
+  }>("select id, created_at, report_date, title, body, source from reports order by created_at desc limit $1", [
+    limit,
+  ]);
+  return rows.map((row) => ({
+    id: row.id,
+    createdAt: new Date(row.created_at).toISOString(),
+    reportDate: row.report_date,
+    title: row.title,
+    body: row.body,
+    source: row.source,
+  }));
+}
