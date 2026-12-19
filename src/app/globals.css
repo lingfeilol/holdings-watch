@@ -2,6 +2,12 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+@media (max-width: 767px) {
+  html {
+    scroll-padding-bottom: 7rem;
+  }
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

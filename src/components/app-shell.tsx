@@ -14,7 +14,7 @@ const links = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col px-4 pb-28 pt-6 sm:px-6 md:pb-10">
+    <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col px-4 pb-36 pt-6 sm:px-6 md:pb-10">
       <header className="mb-6 flex items-end justify-between gap-4 border-b border-border pb-4">
         <div>
           <p className="text-xs tracking-[0.18em] text-muted-foreground">HOLDINGS WATCH</p>
