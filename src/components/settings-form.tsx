@@ -170,7 +170,7 @@ export function SettingsForm() {
             <p className="text-sm text-muted-foreground">
               {settings.llmConfigured
                 ? "已配置模型密钥。默认使用 DeepSeek Flash，盘中检查和日报都会按这个模型写观察。接口地址只使用服务器上的 LLM_BASE_URL。"
-                : "还没有模型密钥。盘中检查会先用行情、量能和资金做规则观察。密钥在应用的 App Secrets 里填写 LLM_API_KEY。"}
+                : "还没有模型密钥。盘中检查会先用行情、量能、均线和板块做规则观察。密钥在应用的 App Secrets 里填写 LLM_API_KEY。"}
             </p>
           </section>
 

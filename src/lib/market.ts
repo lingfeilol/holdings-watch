@@ -34,6 +34,30 @@ const HOLIDAYS_2026 = new Set([
   "2026-10-07",
 ]);
 
+// 上交所截至 2026-12-20 尚未发布 2027 年休市通知。
+// 下列工作日休市按国务院 2027 年放假安排，并与中金所 2026-12-18 休市通知一致。
+// 调休上班的周末，A 股仍然休市。
+const HOLIDAYS_2027 = new Set([
+  "2027-01-01",
+  "2027-02-05",
+  "2027-02-08",
+  "2027-02-09",
+  "2027-02-10",
+  "2027-02-11",
+  "2027-02-12",
+  "2027-04-05",
+  "2027-05-03",
+  "2027-05-04",
+  "2027-05-05",
+  "2027-06-09",
+  "2027-09-15",
+  "2027-10-01",
+  "2027-10-04",
+  "2027-10-05",
+  "2027-10-06",
+  "2027-10-07",
+]);
+
 export type ShanghaiClock = {
   date: string;
   weekday: number;
@@ -75,8 +99,25 @@ export function shanghaiNow(now = new Date()): ShanghaiClock {
 export function isTradingDay(clock = shanghaiNow()): boolean {
   if (clock.weekday === 0 || clock.weekday === 6) return false;
   if (clock.date.startsWith("2026-") && HOLIDAYS_2026.has(clock.date)) return false;
+  if (clock.date.startsWith("2027-") && HOLIDAYS_2027.has(clock.date)) return false;
   return true;
 }
+
+export type Benchmark = {
+  symbol: string;
+  name: string;
+};
+
+export function marketBenchmark(code: string, market?: string): Benchmark {
+  const prefix = market === "sh" || market === "sz" || market === "bj" ? market : marketOf(code);
+  if (prefix === "bj") return { symbol: "bj899050", name: "北证50" };
+  if (code.startsWith("688") || code.startsWith("689")) return { symbol: "sh000688", name: "科创50" };
+  if (code.startsWith("300") || code.startsWith("301")) return { symbol: "sz399006", name: "创业板指" };
+  if (prefix === "sz") return { symbol: "sz399001", name: "深证成指" };
+  return { symbol: "sh000001", name: "上证指数" };
+}
+
+export const SHANGHAI_BENCHMARK: Benchmark = { symbol: "sh000001", name: "上证指数" };
 
 export function isTradingSession(clock = shanghaiNow()): boolean {
   if (!isTradingDay(clock)) return false;

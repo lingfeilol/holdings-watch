@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppShell, Pct } from "@/components/app-shell";
 import { TapeChart } from "@/components/tape-chart";
@@ -19,7 +19,10 @@ type HoldingRow = {
   costPrice: number | null;
   marketValue: number | null;
   pnlPct: number | null;
-  quote: { price: number; changePct: number; quotedAt: string } | null;
+  dayPnl: number | null;
+  pnlAmount: number | null;
+  weight: number | null;
+  quote: { price: number; changePct: number; prevClose: number; quotedAt: string } | null;
   tape: TapeView | null;
 };
 
@@ -31,7 +34,10 @@ type DashboardData = {
   connected: boolean;
   quoteError: string | null;
   index: { price: number; changePct: number } | null;
+  indices: { symbol: string; name: string; price: number; changePct: number }[];
   totalValue: number;
+  dayPnl: number;
+  totalPnl: number;
   holdings: HoldingRow[];
   settings: { monitorIntervalMinutes: number; dailyReportTime: string; monitorEnabled: boolean };
   job: { lastMonitorAt: string | null; lastMonitorSummary: string | null; lastError: string | null };
@@ -47,13 +53,34 @@ export function Dashboard() {
   const [shares, setShares] = useState("");
   const [cost, setCost] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const refreshSeconds = useSyncExternalStore(subscribeRefresh, readRefresh, () => 30);
+  const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   const autoSynced = useRef(false);
+  const loading = useRef(false);
 
   async function load() {
-    const response = await fetch("/api/dashboard", { cache: "no-store" });
-    if (!response.ok) throw new Error("持仓页加载失败");
-    setData(await response.json());
+    if (loading.current) return;
+    loading.current = true;
+    try {
+      const response = await fetch("/api/dashboard", { cache: "no-store" });
+      if (!response.ok) throw new Error("持仓页加载失败");
+      setData(await response.json());
+      setRefreshedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }));
+      setError(null);
+    } finally {
+      loading.current = false;
+    }
   }
+
+  useEffect(() => {
+    if (refreshSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      void load().catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "刷新失败");
+      });
+    }, refreshSeconds * 1000);
+    return () => window.clearInterval(timer);
+  }, [refreshSeconds]);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +90,10 @@ export function Dashboard() {
         return response.json();
       })
       .then((body: DashboardData) => {
-        if (!cancelled) setData(body);
+        if (!cancelled) {
+          setData(body);
+          setRefreshedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }));
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "加载失败");
@@ -183,7 +213,7 @@ export function Dashboard() {
       {!data && !error ? <p className="text-sm text-muted-foreground">正在读取持仓和行情…</p> : null}
       {data ? (
         <div className="space-y-6">
-          <section className="grid gap-3 sm:grid-cols-3">
+          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Stat label="北京时间" value={data.clock} hint={data.tradingSession ? "交易时段" : data.tradingDay ? "今日已收盘或未开盘" : "今日休市"} />
             <Stat
               label="上证指数"
@@ -195,7 +225,17 @@ export function Dashboard() {
               value={data.totalValue ? data.totalValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 }) : "—"}
               hint={data.sample ? "示例持仓" : data.connected ? "同花顺账本" : "手工持仓"}
             />
+            <Stat
+              label="当日盈亏"
+              value={money(data.dayPnl)}
+              hint={`浮盈浮亏 ${money(data.totalPnl)}`}
+            />
           </section>
+          {data.indices.length > 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {data.indices.map((item) => `${item.name} ${item.price.toFixed(2)} ${item.changePct > 0 ? "+" : ""}${item.changePct.toFixed(2)}%`).join(" · ")}
+            </p>
+          ) : null}
 
           {data.sample ? (
             <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
@@ -222,6 +262,24 @@ export function Dashboard() {
             <Button variant="secondary" onClick={() => run("/api/report", "日报")} disabled={busy !== null}>生成今日风向</Button>
           </div>
 
+          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+            <label className="flex items-center gap-2">
+              页面刷新
+              <select
+                className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm text-foreground"
+                value={refreshSeconds}
+                onChange={(event) => writeRefresh(Number(event.target.value))}
+              >
+                <option value={0}>不自动刷新</option>
+                <option value={15}>每 15 秒</option>
+                <option value={30}>每 30 秒</option>
+                <option value={60}>每 1 分钟</option>
+                <option value={300}>每 5 分钟</option>
+              </select>
+            </label>
+            <span>{refreshedAt ? `上次刷新 ${refreshedAt}` : "尚未刷新"}</span>
+          </div>
+
           <p className="text-sm text-muted-foreground">
             自动检查{data.settings.monitorEnabled ? `每 ${data.settings.monitorIntervalMinutes} 分钟一次` : "已暂停"}，日报时间 {data.settings.dailyReportTime}。
             {data.job.lastMonitorSummary ? ` 上次巡检：${data.job.lastMonitorSummary}。` : " 还没有自动巡检记录。"}
@@ -229,7 +287,7 @@ export function Dashboard() {
           </p>
 
           <div className="overflow-x-auto rounded-xl border border-border">
-            <table className="w-full min-w-[920px] text-left text-sm">
+            <table className="w-full min-w-[1080px] text-left text-sm">
               <thead className="bg-muted/60 text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2 font-medium">股票</th>
@@ -237,7 +295,8 @@ export function Dashboard() {
                   <th className="px-3 py-2 font-medium">涨跌</th>
                   <th className="px-3 py-2 font-medium">量能</th>
                   <th className="px-3 py-2 font-medium">换手</th>
-                  <th className="px-3 py-2 font-medium">主力</th>
+                  <th className="px-3 py-2 font-medium">仓位</th>
+                  <th className="px-3 py-2 font-medium">跟随板块</th>
                   <th className="px-3 py-2 font-medium">意见</th>
                   <th className="px-3 py-2 font-medium">相对成本</th>
                   <th className="px-3 py-2 font-medium"></th>
@@ -261,7 +320,11 @@ export function Dashboard() {
                       <div className="text-xs text-muted-foreground">量比 {holding.tape?.quoteVolumeRatio?.toFixed(2) ?? "—"}</div>
                     </td>
                     <td className="px-3 py-3">{holding.tape?.turnoverRate != null ? `${holding.tape.turnoverRate.toFixed(2)}%` : "—"}</td>
-                    <td className="px-3 py-3">{formatFlow(holding.tape?.superNet ?? holding.tape?.mainNet ?? null)}</td>
+                    <td className="px-3 py-3">{holding.weight == null ? "—" : `${holding.weight.toFixed(1)}%`}</td>
+                    <td className="px-3 py-3">
+                      <div>{holding.tape?.followBoard ?? "—"}</div>
+                      <div className="text-xs text-muted-foreground">{holding.tape?.resonance ?? "板块暂缺"}</div>
+                    </td>
                     <td className="px-3 py-3">{holding.tape?.action ?? "—"}</td>
                     <td className="px-3 py-3"><Pct value={holding.pnlPct} /></td>
                     <td className="px-3 py-3">
@@ -326,11 +389,15 @@ function TapeDetail({ holding }: { holding: HoldingRow | null }) {
             <Metric label="今日成交" value={hands(tape.todayVolume)} hint={`昨日 ${hands(tape.yesterdayVolume)}`} />
             <Metric label="量比 / 进度量比" value={num(tape.quoteVolumeRatio)} hint={`今日相对昨日同期 ${num(tape.paceRatio)}`} />
             <Metric label="换手" value={tape.turnoverRate == null ? "—" : `${tape.turnoverRate.toFixed(2)}%`} hint={`昨日 ${tape.yesterdayTurnover == null ? "—" : `${tape.yesterdayTurnover.toFixed(2)}%`}`} />
-            <Metric label="涨跌差" value={pctText(tape.changeDiff)} hint={`昨日 ${pctText(tape.yesterdayChangePct)}，相对上证 ${pctText(tape.vsIndex)}`} />
+            <Metric label="涨跌差" value={pctText(tape.changeDiff)} hint={`昨日 ${pctText(tape.yesterdayChangePct)}，相对上证 ${pctText(tape.vsShanghai)}`} />
+            <Metric label="五日线 / 十日线" value={num(tape.ma5)} hint={`十日线 ${num(tape.ma10)}，相对${tape.marketIndexName} ${pctText(tape.vsMarket)}`} />
           </div>
           <p className="text-sm">
-            主力净流入 {formatFlow(tape.mainNet)}，超大单 {formatFlow(tape.superNet)}
-            {tape.flowDate ? `，资金日期 ${tape.flowDate}` : ""}。
+            所属 {tape.industryName ?? "暂缺"}，当前跟随 {tape.followBoard ?? "暂缺"}
+            {tape.followBoardChangePct == null ? "" : ` ${pctText(tape.followBoardChangePct)}`}
+            ，龙头 {tape.boardLeader ?? "暂缺"}
+            {tape.boardLeaderChangePct == null ? "" : ` ${pctText(tape.boardLeaderChangePct)}`}。
+            {tape.resonance ? ` ${tape.resonance}` : ""}
           </p>
           <TapeChart today={tape.todayCurve} yesterday={tape.yesterdayCurve} />
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
@@ -339,7 +406,7 @@ function TapeDetail({ holding }: { holding: HoldingRow | null }) {
           {tape.dataNote ? <p className="text-xs text-muted-foreground">{tape.dataNote}</p> : null}
         </>
       ) : (
-        <p className="text-sm text-muted-foreground">这只股票的量能和资金数据暂时取不到。</p>
+        <p className="text-sm text-muted-foreground">这只股票的量能和板块数据暂时取不到。</p>
       )}
     </section>
   );
@@ -369,11 +436,29 @@ function pctText(value: number | null): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 }
 
-function formatFlow(value: number | null): string {
-  if (value == null) return "—";
-  const wan = value / 10000;
-  if (Math.abs(wan) >= 10000) return `${(wan / 10000).toFixed(2)} 亿`;
-  return `${wan.toFixed(0)} 万`;
+const REFRESH_OPTIONS = [0, 15, 30, 60, 300];
+const refreshListeners = new Set<() => void>();
+
+function subscribeRefresh(listener: () => void) {
+  refreshListeners.add(listener);
+  return () => refreshListeners.delete(listener);
+}
+
+function readRefresh() {
+  const saved = window.localStorage.getItem("holdings-watch-refresh");
+  const parsed = saved === null ? 30 : Number(saved);
+  return REFRESH_OPTIONS.includes(parsed) ? parsed : 30;
+}
+
+function writeRefresh(next: number) {
+  if (!REFRESH_OPTIONS.includes(next)) return;
+  window.localStorage.setItem("holdings-watch-refresh", String(next));
+  refreshListeners.forEach((listener) => listener());
+}
+
+function money(value: number): string {
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`;
 }
 
 function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {

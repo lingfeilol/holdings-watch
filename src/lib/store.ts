@@ -344,6 +344,58 @@ export async function latestReportAt(): Promise<number | null> {
   return new Date(rows[0].created_at).getTime();
 }
 
+export async function readAlertSignal(
+  tradeDate: string,
+  symbol: string,
+  signalKey: string,
+): Promise<number | null> {
+  const rows = await sql<{ severity: string | number }>(
+    "select severity from alert_signals where trade_date = $1 and symbol = $2 and signal_key = $3",
+    [tradeDate, symbol, signalKey],
+  );
+  if (!rows[0]) return null;
+  const severity = Number(rows[0].severity);
+  return Number.isFinite(severity) ? severity : null;
+}
+
+export async function saveAlertSignal(
+  tradeDate: string,
+  symbol: string,
+  signalKey: string,
+  severity: number,
+): Promise<void> {
+  await sql(
+    `insert into alert_signals (trade_date, symbol, signal_key, severity, updated_at)
+     values ($1, $2, $3, $4, now())
+     on conflict (trade_date, symbol, signal_key)
+     do update set severity = excluded.severity, updated_at = now()`,
+    [tradeDate, symbol, signalKey, severity],
+  );
+}
+
+export async function pruneAlerts(keep: number): Promise<void> {
+  for (let round = 0; round < 20; round += 1) {
+    const removed = await sql<{ id: string }>(
+      `delete from alerts where id in (
+         select id from alerts order by created_at desc offset $1 limit 100
+       ) returning id`,
+      [keep],
+    );
+    if (removed.length === 0) break;
+  }
+  await sql("delete from alert_signals where trade_date < $1", [cutoffDate(14)]);
+}
+
+function cutoffDate(days: number): string {
+  const date = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
 export async function pruneReports(keep: number): Promise<void> {
   await sql(
     `delete from reports where id in (

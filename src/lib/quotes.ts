@@ -1,17 +1,26 @@
-import { quoteSymbol } from "./market";
+import { marketBenchmark, quoteSymbol, SHANGHAI_BENCHMARK } from "./market";
 import type { Quote } from "./types";
 
 type QuoteResult = {
   quotes: Quote[];
   index: Quote | null;
+  indices: Quote[];
   error: string | null;
+};
+
+const quoteCache = globalThis as unknown as {
+  quoteMemo?: { key: string; at: number; value: QuoteResult };
 };
 
 export async function fetchQuotes(
   items: { code: string; market: string }[],
 ): Promise<QuoteResult> {
-  const symbols = ["sh000001", ...items.map((item) => quoteSymbol(item.code, item.market))];
+  const benchmarks = ["sz399001", "sz399006", "sh000688", "bj899050", ...items.map((item) => marketBenchmark(item.code, item.market).symbol)];
+  const symbols = [SHANGHAI_BENCHMARK.symbol, ...benchmarks, ...items.map((item) => quoteSymbol(item.code, item.market))];
   const unique = [...new Set(symbols)];
+  const cacheKey = unique.join(",");
+  const cached = quoteCache.quoteMemo;
+  if (cached && cached.key === cacheKey && Date.now() - cached.at < 8000) return cached.value;
   try {
     const response = await fetch(`https://qt.gtimg.cn/q=${unique.join(",")}`, {
       headers: { Referer: "https://finance.qq.com/" },
@@ -19,20 +28,24 @@ export async function fetchQuotes(
       signal: AbortSignal.timeout(12000),
     });
     if (!response.ok) {
-      return { quotes: [], index: null, error: `行情接口返回 ${response.status}` };
+      return { quotes: [], index: null, indices: [], error: `行情接口返回 ${response.status}` };
     }
     const buffer = Buffer.from(await response.arrayBuffer());
     const text = new TextDecoder("gbk").decode(buffer);
     const parsed = parseTencent(text);
-    const index = parsed.find((quote) => quote.symbol === "sh000001") ?? null;
+    const index = parsed.find((quote) => quote.symbol === SHANGHAI_BENCHMARK.symbol) ?? null;
+    const indexSymbols = new Set([SHANGHAI_BENCHMARK.symbol, ...benchmarks]);
     const wanted = new Set(items.map((item) => quoteSymbol(item.code, item.market)));
-    return {
+    const value = {
       quotes: parsed.filter((quote) => wanted.has(quote.symbol)),
       index,
+      indices: parsed.filter((quote) => indexSymbols.has(quote.symbol)),
       error: parsed.length === 0 ? "行情为空" : null,
     };
+    quoteCache.quoteMemo = { key: cacheKey, at: Date.now(), value };
+    return value;
   } catch {
-    return { quotes: [], index: null, error: "行情暂时取不到" };
+    return { quotes: [], index: null, indices: [], error: "行情暂时取不到" };
   }
 }
 

@@ -50,9 +50,6 @@ export type TapeView = {
   yesterdayChangePct: number | null;
   changeDiff: number | null;
   vsIndex: number | null;
-  mainNet: number | null;
-  superNet: number | null;
-  flowDate: string | null;
   volumeState: "放量" | "缩量" | "平量" | "未知";
   action: string;
   reasons: string[];
@@ -60,6 +57,24 @@ export type TapeView = {
   todayCurve: MinutePoint[];
   yesterdayCurve: MinutePoint[];
   dataNote: string | null;
+  ma5: number | null;
+  ma10: number | null;
+  vsShanghai: number | null;
+  marketIndexName: string;
+  vsMarket: number | null;
+  industryName: string | null;
+  followBoard: string | null;
+  followBoardChangePct: number | null;
+  boardLeader: string | null;
+  boardLeaderChangePct: number | null;
+  resonance: string | null;
+  signals: TapeSignal[];
+};
+
+export type TapeSignal = {
+  key: string;
+  severity: number;
+  label: string;
 };
 
 export type Settings = {

@@ -14,9 +14,13 @@ import {
   markError,
   markMonitor,
   markReport,
+  pruneAlerts,
   pruneReports,
+  readAlertSignal,
   replaceTzzbHoldings,
+  saveAlertSignal,
 } from "./store";
+import type { TapeSignal } from "./types";
 import { syncLedgerHoldings } from "./tzzb";
 import type { Holding, Quote, TapeView } from "./types";
 
@@ -49,7 +53,7 @@ function ruleOpinion(holdings: Holding[], tapes: Map<string, TapeView>): string 
 }
 
 const TRADER_PROMPT =
-  "你是A股盘中操盘观察助手。只能使用用户给出的价格、成交、换手、涨跌差和主力资金数字，不要编造新闻、财务、目标价或未提供的行情。逐只给出：量能是否放量、换手是否异常、涨跌相对昨日和上证的强弱、主力或超大单方向、操作意见。操作意见只能是持有观察、减仓警惕、不宜追高、等待确认之一。信号互相矛盾时明确写先观察。不要给出具体买卖数量。结尾写明不构成投资建议。";
+  "你是A股盘中操盘观察助手。只能使用用户给出的价格、成交、换手、涨跌差、均线、成本和板块数字，不要编造新闻、财务、目标价或未提供的行情。逐只给出：量能是否放量、换手是否异常、涨跌相对昨日、上证和所属市场指数的强弱、是否跌破或站上成本线、五日线和十日线、是否与上证和当前跟随板块及板块龙头共振、操作意见。操作意见只能是持有观察、减仓警惕、不宜追高、等待确认之一。信号互相矛盾时明确写先观察。不要给出具体买卖数量。结尾写明不构成投资建议。";
 
 async function traderOpinion(digest: string, model: string, sample: boolean): Promise<string | null> {
   const text = await completeChat({
@@ -79,15 +83,12 @@ export async function runMonitor(options: { manual?: boolean; notify?: boolean }
   const market = await fetchQuotes(holdings);
   const bySymbol = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
   const quoteOf = (holding: Holding) => bySymbol.get(quoteSymbol(holding.code, holding.market));
-  const tapes = await analyzeTape(holdings, market.quotes, market.index);
+  const tapes = await analyzeTape(holdings, market.quotes, market.indices);
   const tapeOf = (holding: Holding) => tapes.get(quoteSymbol(holding.code, holding.market));
+  const fresh = await freshSignals(holdings, tapes, settings.alertChangePct, clock.date);
   const movers = holdings
-    .map((holding) => ({ holding, quote: quoteOf(holding), tape: tapeOf(holding) }))
-    .filter(
-      (item) =>
-        (item.quote && Math.abs(item.quote.changePct) >= settings.alertChangePct) ||
-        item.tape?.alert,
-    );
+    .map((holding) => ({ holding, quote: quoteOf(holding), tape: tapeOf(holding), signals: fresh.get(holding.id) ?? [] }))
+    .filter((item) => item.signals.length > 0);
 
   const indexText = market.index
     ? `上证指数 ${market.index.price.toFixed(2)}，${pct(market.index.changePct)}`
@@ -108,11 +109,11 @@ export async function runMonitor(options: { manual?: boolean; notify?: boolean }
   if (movers.length > 0) {
     lines.push(
       `需要留意：${movers
-        .map((item) => `${item.holding.name} ${item.tape?.action ?? pct(item.quote?.changePct ?? 0)}`)
-        .join("，")}`,
+        .map((item) => `${item.holding.name} ${item.signals.map((signal) => signal.label).join("、")}`)
+        .join("；")}`,
     );
   } else {
-    lines.push(`没有持仓达到 ${settings.alertChangePct}% 的涨跌阈值，也没有放量或大单异动。`);
+    lines.push("这次没有新的异动。已经提醒过、且没有明显加重的信号不再重复推送。");
   }
   if (market.error) lines.push(market.error);
   if (ledgerError) lines.push(`账本同步未完成：${ledgerError}`);
@@ -121,10 +122,11 @@ export async function runMonitor(options: { manual?: boolean; notify?: boolean }
   const shouldNotify =
     options.notify !== false &&
     (options.manual || movers.length > 0 || settings.sendQuietDigest);
+  await rememberSignals(holdings, fresh, clock.date);
   const title = movers.length > 0 ? "持股异动提醒" : "持股巡检";
   const body = lines.join("\n");
   const delivered = shouldNotify ? await deliver(settings, title, body) : "本次未推送";
-  const summary = `${holdings.length} 只持仓，${movers.length} 只触及阈值`;
+  const summary = `${holdings.length} 只持仓，${movers.length} 只有新增异动`;
   await insertAlert({
     id: `alert-${Date.now()}`,
     createdAt: new Date().toISOString(),
@@ -134,7 +136,48 @@ export async function runMonitor(options: { manual?: boolean; notify?: boolean }
     delivered,
   });
   await markMonitor(summary, market.error || ledgerError);
+  await pruneAlerts(200);
   return { title, body, delivered, summary, sample, clock: clock.label };
+}
+
+async function freshSignals(
+  holdings: Holding[],
+  tapes: Map<string, TapeView>,
+  alertChangePct: number,
+  tradeDate: string,
+): Promise<Map<string, TapeSignal[]>> {
+  const result = new Map<string, TapeSignal[]>();
+  for (const holding of holdings) {
+    const symbol = quoteSymbol(holding.code, holding.market);
+    const tape = tapes.get(symbol);
+    const picked: TapeSignal[] = [];
+    for (const signal of tape?.signals ?? []) {
+      if ((signal.key === "change_up" || signal.key === "change_down") && signal.severity < alertChangePct) continue;
+      const previous = await readAlertSignal(tradeDate, symbol, signal.key);
+      if (previous === null || worsened(signal, previous, alertChangePct)) picked.push(signal);
+    }
+    result.set(holding.id, picked);
+  }
+  return result;
+}
+
+function worsened(signal: TapeSignal, previous: number, alertChangePct: number): boolean {
+  if (signal.key === "change_up" || signal.key === "change_down") return signal.severity >= previous + alertChangePct;
+  if (signal.key === "volume_expand") return signal.severity >= previous + 0.5;
+  return signal.severity >= previous + 2;
+}
+
+async function rememberSignals(
+  holdings: Holding[],
+  fresh: Map<string, TapeSignal[]>,
+  tradeDate: string,
+): Promise<void> {
+  for (const holding of holdings) {
+    const symbol = quoteSymbol(holding.code, holding.market);
+    for (const signal of fresh.get(holding.id) ?? []) {
+      await saveAlertSignal(tradeDate, symbol, signal.key, signal.severity);
+    }
+  }
 }
 
 function ruleReport(
@@ -193,7 +236,7 @@ async function llmReport(base: string, settings: { llmModel: string }): Promise<
   return completeChat({
     model: settings.llmModel,
     system:
-      "你是A股持仓复盘助手。只能使用用户给出的数字，不要编造价格、新闻或财务数据。输出中文，包含：今日风向、量能与换手、主力资金、相对成本、集中度、明日观察点。明确说明不构成投资建议。",
+      "你是A股持仓复盘助手。只能使用用户给出的数字，不要编造价格、新闻或财务数据。输出中文，包含：今日风向、量能与换手、五日线和十日线、相对成本、相对上证和所属市场指数、跟随板块与龙头是否共振、集中度、明日观察点。明确说明不构成投资建议。",
     user: base,
     timeoutMs: 45000,
   });
@@ -215,7 +258,7 @@ export async function runDailyReport(options: { manual?: boolean } = {}) {
     const { holdings, sample } = await activeHoldings();
     const market = await fetchQuotes(holdings);
     const quotes = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
-    const tapes = await analyzeTape(holdings, market.quotes, market.index);
+    const tapes = await analyzeTape(holdings, market.quotes, market.indices);
     const base = `${ruleReport(holdings, quotes, market.index, sample)}\n\n盘口数据：\n${tapeDigest(holdings, tapes)}`;
     const generated = await llmReport(base, settings);
     const body = [
