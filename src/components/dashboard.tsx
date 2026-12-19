@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppShell, Pct } from "@/components/app-shell";
+import { TapeChart } from "@/components/tape-chart";
+import type { TapeView } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,6 +20,7 @@ type HoldingRow = {
   marketValue: number | null;
   pnlPct: number | null;
   quote: { price: number; changePct: number; quotedAt: string } | null;
+  tape: TapeView | null;
 };
 
 type DashboardData = {
@@ -43,6 +46,7 @@ export function Dashboard() {
   const [code, setCode] = useState("");
   const [shares, setShares] = useState("");
   const [cost, setCost] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const autoSynced = useRef(false);
 
   async function load() {
@@ -225,35 +229,52 @@ export function Dashboard() {
           </p>
 
           <div className="overflow-x-auto rounded-xl border border-border">
-            <table className="w-full min-w-[640px] text-left text-sm">
+            <table className="w-full min-w-[920px] text-left text-sm">
               <thead className="bg-muted/60 text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2 font-medium">股票</th>
                   <th className="px-3 py-2 font-medium">现价</th>
                   <th className="px-3 py-2 font-medium">涨跌</th>
-                  <th className="px-3 py-2 font-medium">数量</th>
-                  <th className="px-3 py-2 font-medium">成本</th>
+                  <th className="px-3 py-2 font-medium">量能</th>
+                  <th className="px-3 py-2 font-medium">换手</th>
+                  <th className="px-3 py-2 font-medium">主力</th>
+                  <th className="px-3 py-2 font-medium">意见</th>
                   <th className="px-3 py-2 font-medium">相对成本</th>
-                  <th className="px-3 py-2 font-medium">市值</th>
                   <th className="px-3 py-2 font-medium"></th>
                 </tr>
               </thead>
               <tbody>
                 {data.holdings.map((holding) => (
-                  <tr key={holding.id} className="border-t border-border">
+                  <tr
+                    key={holding.id}
+                    className={`cursor-pointer border-t border-border ${selectedId === holding.id || (!selectedId && holding.id === data.holdings[0]?.id) ? "bg-muted/40" : ""}`}
+                    onClick={() => setSelectedId(holding.id)}
+                  >
                     <td className="px-3 py-3">
                       <div className="font-medium">{holding.name}</div>
                       <div className="text-xs text-muted-foreground">{holding.code}{holding.accountName ? ` · ${holding.accountName}` : ""}</div>
                     </td>
                     <td className="px-3 py-3">{holding.quote ? holding.quote.price.toFixed(2) : "—"}</td>
                     <td className="px-3 py-3"><Pct value={holding.quote?.changePct} /></td>
-                    <td className="px-3 py-3">{holding.shares}</td>
-                    <td className="px-3 py-3">{holding.costPrice?.toFixed(2) ?? "—"}</td>
+                    <td className="px-3 py-3">
+                      <div>{holding.tape?.volumeState ?? "—"}</div>
+                      <div className="text-xs text-muted-foreground">量比 {holding.tape?.quoteVolumeRatio?.toFixed(2) ?? "—"}</div>
+                    </td>
+                    <td className="px-3 py-3">{holding.tape?.turnoverRate != null ? `${holding.tape.turnoverRate.toFixed(2)}%` : "—"}</td>
+                    <td className="px-3 py-3">{formatFlow(holding.tape?.superNet ?? holding.tape?.mainNet ?? null)}</td>
+                    <td className="px-3 py-3">{holding.tape?.action ?? "—"}</td>
                     <td className="px-3 py-3"><Pct value={holding.pnlPct} /></td>
-                    <td className="px-3 py-3">{holding.marketValue ? holding.marketValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 }) : "—"}</td>
                     <td className="px-3 py-3">
                       {holding.source === "manual" ? (
-                        <button className="text-xs text-muted-foreground underline" onClick={() => removeHolding(holding.id)}>删除</button>
+                        <button
+                          className="text-xs text-muted-foreground underline"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void removeHolding(holding.id);
+                          }}
+                        >
+                          删除
+                        </button>
                       ) : null}
                     </td>
                   </tr>
@@ -261,6 +282,8 @@ export function Dashboard() {
               </tbody>
             </table>
           </div>
+
+          <TapeDetail holding={data.holdings.find((holding) => holding.id === selectedId) ?? data.holdings[0] ?? null} />
 
           <form onSubmit={addHolding} className="grid gap-3 rounded-xl border border-border p-4 sm:grid-cols-4">
             <div>
@@ -286,6 +309,71 @@ export function Dashboard() {
       ) : null}
     </AppShell>
   );
+}
+
+function TapeDetail({ holding }: { holding: HoldingRow | null }) {
+  if (!holding) return null;
+  const tape = holding.tape;
+  return (
+    <section className="space-y-3 rounded-xl border border-border p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-medium">{holding.name} 盘中观察</h2>
+        <p className="text-sm text-muted-foreground">{tape?.action ?? "数据不足"}</p>
+      </div>
+      {tape ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Metric label="今日成交" value={hands(tape.todayVolume)} hint={`昨日 ${hands(tape.yesterdayVolume)}`} />
+            <Metric label="量比 / 进度量比" value={num(tape.quoteVolumeRatio)} hint={`今日相对昨日同期 ${num(tape.paceRatio)}`} />
+            <Metric label="换手" value={tape.turnoverRate == null ? "—" : `${tape.turnoverRate.toFixed(2)}%`} hint={`昨日 ${tape.yesterdayTurnover == null ? "—" : `${tape.yesterdayTurnover.toFixed(2)}%`}`} />
+            <Metric label="涨跌差" value={pctText(tape.changeDiff)} hint={`昨日 ${pctText(tape.yesterdayChangePct)}，相对上证 ${pctText(tape.vsIndex)}`} />
+          </div>
+          <p className="text-sm">
+            主力净流入 {formatFlow(tape.mainNet)}，超大单 {formatFlow(tape.superNet)}
+            {tape.flowDate ? `，资金日期 ${tape.flowDate}` : ""}。
+          </p>
+          <TapeChart today={tape.todayCurve} yesterday={tape.yesterdayCurve} />
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            {tape.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+          </ul>
+          {tape.dataNote ? <p className="text-xs text-muted-foreground">{tape.dataNote}</p> : null}
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">这只股票的量能和资金数据暂时取不到。</p>
+      )}
+    </section>
+  );
+}
+
+function Metric({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return (
+    <div className="rounded-lg bg-muted/50 px-3 py-2">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 font-medium">{value}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+    </div>
+  );
+}
+
+function hands(value: number | null): string {
+  if (value == null) return "—";
+  return `${value.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 手`;
+}
+
+function num(value: number | null): string {
+  return value == null ? "—" : value.toFixed(2);
+}
+
+function pctText(value: number | null): string {
+  if (value == null) return "—";
+  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
+function formatFlow(value: number | null): string {
+  if (value == null) return "—";
+  const wan = value / 10000;
+  if (Math.abs(wan) >= 10000) return `${(wan / 10000).toFixed(2)} 亿`;
+  return `${wan.toFixed(0)} 万`;
 }
 
 function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {

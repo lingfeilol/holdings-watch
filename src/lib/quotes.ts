@@ -36,6 +36,11 @@ export async function fetchQuotes(
   }
 }
 
+function finiteOrNull(value: string | undefined): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function parseTencent(text: string): Quote[] {
   const quotes: Quote[] = [];
   for (const line of text.split(";")) {
@@ -59,6 +64,10 @@ function parseTencent(text: string): Quote[] {
       open: Number(fields[5]) || price,
       volume: Number(fields[6]) || 0,
       amount: Number(fields[37]) || 0,
+      turnoverRate: finiteOrNull(fields[38]),
+      volumeRatio: finiteOrNull(fields[49]),
+      outerVolume: finiteOrNull(fields[7]),
+      innerVolume: finiteOrNull(fields[8]),
       quotedAt: fields[30] || "",
     });
   }

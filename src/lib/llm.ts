@@ -1,4 +1,13 @@
 const DEFAULT_LLM_BASE_URL = "https://api.deepseek.com/v1";
+const DEFAULT_MODEL = "deepseek-flash";
+const ALLOWED_MODELS = new Set(["deepseek-flash", "deepseek-v4-pro"]);
+const RETIRED_MODELS = new Set([
+  "gpt-4o-mini",
+  "deepseek-chat",
+  "deepseek-reasoner",
+  "deepseek-v4-flash",
+  "deepseek-v4-flash-vision-exp",
+]);
 
 function isPrivateHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
@@ -29,10 +38,52 @@ export function llmBaseUrl(): string | null {
 }
 
 export function llmModel(fallback: string): string {
-  const configured = process.env.LLM_MODEL?.trim() || fallback;
-  const base = llmBaseUrl() ?? "";
-  if (!process.env.LLM_MODEL?.trim() && configured === "gpt-4o-mini" && base.includes("api.deepseek.com")) {
-    return "deepseek-chat";
+  const configured = process.env.LLM_MODEL?.trim() || fallback.trim() || DEFAULT_MODEL;
+  if (RETIRED_MODELS.has(configured)) return DEFAULT_MODEL;
+  if (ALLOWED_MODELS.has(configured)) return configured;
+  return DEFAULT_MODEL;
+}
+
+export function allowedLlmModel(value: string): string | null {
+  const model = value.trim();
+  if (ALLOWED_MODELS.has(model)) return model;
+  if (RETIRED_MODELS.has(model)) return DEFAULT_MODEL;
+  return null;
+}
+
+export async function completeChat(input: {
+  model: string;
+  system: string;
+  user: string;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  const key = process.env.LLM_API_KEY?.trim();
+  const baseUrl = llmBaseUrl();
+  if (!key || !baseUrl) return null;
+  try {
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify({
+        model: llmModel(input.model),
+        thinking: { type: "disabled" },
+        temperature: 0.3,
+        messages: [
+          { role: "system", content: input.system },
+          { role: "user", content: input.user },
+        ],
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(input.timeoutMs ?? 45000),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+    const text = data.choices?.[0]?.message?.content?.trim();
+    return text || null;
+  } catch {
+    return null;
   }
-  return configured;
 }

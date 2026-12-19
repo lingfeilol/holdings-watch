@@ -24,7 +24,42 @@ export type Quote = {
   open: number;
   volume: number;
   amount: number;
+  turnoverRate: number | null;
+  volumeRatio: number | null;
+  outerVolume: number | null;
+  innerVolume: number | null;
   quotedAt: string;
+};
+
+export type MinutePoint = {
+  time: string;
+  price: number;
+  volume: number;
+};
+
+export type TapeView = {
+  symbol: string;
+  todayVolume: number;
+  yesterdayVolume: number | null;
+  volumeRatio: number | null;
+  paceRatio: number | null;
+  quoteVolumeRatio: number | null;
+  turnoverRate: number | null;
+  yesterdayTurnover: number | null;
+  changePct: number;
+  yesterdayChangePct: number | null;
+  changeDiff: number | null;
+  vsIndex: number | null;
+  mainNet: number | null;
+  superNet: number | null;
+  flowDate: string | null;
+  volumeState: "放量" | "缩量" | "平量" | "未知";
+  action: string;
+  reasons: string[];
+  alert: boolean;
+  todayCurve: MinutePoint[];
+  yesterdayCurve: MinutePoint[];
+  dataNote: string | null;
 };
 
 export type Settings = {

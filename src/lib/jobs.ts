@@ -1,7 +1,8 @@
-import { llmBaseUrl, llmModel } from "./llm";
+import { completeChat } from "./llm";
 import { isTradingDay, isTradingSession, parseReportTime, quoteSymbol, shanghaiNow } from "./market";
 import { deliver } from "./notify";
 import { fetchQuotes } from "./quotes";
+import { analyzeTape, tapeDigest } from "./tape";
 import {
   activeHoldings,
   brokerConnected,
@@ -17,7 +18,7 @@ import {
   replaceTzzbHoldings,
 } from "./store";
 import { syncLedgerHoldings } from "./tzzb";
-import type { Holding, Quote } from "./types";
+import type { Holding, Quote, TapeView } from "./types";
 
 function money(value: number): string {
   return value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
@@ -28,11 +29,35 @@ function pct(value: number): string {
   return `${sign}${value.toFixed(2)}%`;
 }
 
-function lineFor(holding: Holding, quote: Quote | undefined): string {
+function lineFor(holding: Holding, quote: Quote | undefined, tape: TapeView | undefined): string {
   if (!quote) return `${holding.name} ${holding.code}：暂无行情`;
   const value = quote.price * holding.shares;
   const cost = holding.costPrice ? `，成本 ${holding.costPrice.toFixed(2)}` : "";
-  return `${holding.name} ${holding.code}  ${quote.price.toFixed(2)}  ${pct(quote.changePct)}  市值 ${money(value)}${cost}`;
+  const tapeText = tape
+    ? `  ${tape.volumeState}  量比 ${tape.quoteVolumeRatio?.toFixed(2) ?? "—"}  换手 ${tape.turnoverRate?.toFixed(2) ?? "—"}%  ${tape.action}`
+    : "";
+  return `${holding.name} ${holding.code}  ${quote.price.toFixed(2)}  ${pct(quote.changePct)}  市值 ${money(value)}${cost}${tapeText}`;
+}
+
+function ruleOpinion(holdings: Holding[], tapes: Map<string, TapeView>): string {
+  const lines = ["操盘观察（规则）："];
+  for (const holding of holdings) {
+    const tape = tapes.get(quoteSymbol(holding.code, holding.market));
+    lines.push(`- ${holding.name}：${tape ? `${tape.action}。${tape.reasons[0] ?? ""}` : "数据不足，先观察。"}`);
+  }
+  return lines.join("\n");
+}
+
+const TRADER_PROMPT =
+  "你是A股盘中操盘观察助手。只能使用用户给出的价格、成交、换手、涨跌差和主力资金数字，不要编造新闻、财务、目标价或未提供的行情。逐只给出：量能是否放量、换手是否异常、涨跌相对昨日和上证的强弱、主力或超大单方向、操作意见。操作意见只能是持有观察、减仓警惕、不宜追高、等待确认之一。信号互相矛盾时明确写先观察。不要给出具体买卖数量。结尾写明不构成投资建议。";
+
+async function traderOpinion(digest: string, model: string, sample: boolean): Promise<string | null> {
+  const text = await completeChat({
+    model,
+    system: TRADER_PROMPT,
+    user: `${sample ? "这些是示例持仓，不是用户真实账户。\n" : ""}${digest}`,
+  });
+  return text ? `操盘观察：\n${text}` : null;
 }
 
 async function refreshLedgerIfConnected(): Promise<string | null> {
@@ -54,30 +79,44 @@ export async function runMonitor(options: { manual?: boolean; notify?: boolean }
   const market = await fetchQuotes(holdings);
   const bySymbol = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
   const quoteOf = (holding: Holding) => bySymbol.get(quoteSymbol(holding.code, holding.market));
+  const tapes = await analyzeTape(holdings, market.quotes, market.index);
+  const tapeOf = (holding: Holding) => tapes.get(quoteSymbol(holding.code, holding.market));
   const movers = holdings
-    .map((holding) => ({ holding, quote: quoteOf(holding) }))
-    .filter((item) => item.quote && Math.abs(item.quote.changePct) >= settings.alertChangePct);
+    .map((holding) => ({ holding, quote: quoteOf(holding), tape: tapeOf(holding) }))
+    .filter(
+      (item) =>
+        (item.quote && Math.abs(item.quote.changePct) >= settings.alertChangePct) ||
+        item.tape?.alert,
+    );
 
   const indexText = market.index
     ? `上证指数 ${market.index.price.toFixed(2)}，${pct(market.index.changePct)}`
     : "上证指数暂不可用";
+  const digest = tapeDigest(holdings, tapes);
+  const opinion = await traderOpinion(digest, settings.llmModel, sample);
   const lines = [
     `${clock.label} 北京时间`,
     sample ? "当前使用示例持仓，不是你的真实账户。" : "持仓来自已保存的账本或手工记录。",
     indexText,
-    ...holdings.map((holding) => lineFor(holding, quoteOf(holding))),
+    ...holdings.map((holding) => lineFor(holding, quoteOf(holding), tapeOf(holding))),
+    "",
+    opinion ?? ruleOpinion(holdings, tapes),
+    "",
+    "盘口数据：",
+    digest,
   ];
   if (movers.length > 0) {
     lines.push(
-      `达到 ${settings.alertChangePct}% 阈值：${movers
-        .map((item) => `${item.holding.name} ${pct(item.quote!.changePct)}`)
+      `需要留意：${movers
+        .map((item) => `${item.holding.name} ${item.tape?.action ?? pct(item.quote?.changePct ?? 0)}`)
         .join("，")}`,
     );
   } else {
-    lines.push(`没有持仓达到 ${settings.alertChangePct}% 的涨跌阈值。`);
+    lines.push(`没有持仓达到 ${settings.alertChangePct}% 的涨跌阈值，也没有放量或大单异动。`);
   }
   if (market.error) lines.push(market.error);
   if (ledgerError) lines.push(`账本同步未完成：${ledgerError}`);
+  lines.push("以上观察不构成投资建议，也不会下单。");
 
   const shouldNotify =
     options.notify !== false &&
@@ -151,39 +190,13 @@ export class ReportBusyError extends Error {
 }
 
 async function llmReport(base: string, settings: { llmModel: string }): Promise<string | null> {
-  const key = process.env.LLM_API_KEY?.trim();
-  if (!key) return null;
-  const baseUrl = llmBaseUrl();
-  if (!baseUrl) return null;
-  const model = llmModel(settings.llmModel);
-  try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.3,
-        messages: [
-          {
-            role: "system",
-            content:
-              "你是A股持仓复盘助手。只能使用用户给出的数字，不要编造价格、新闻或财务数据。输出中文，包含：今日风向、相对成本、集中度、明日观察点。明确说明不构成投资建议。",
-          },
-          { role: "user", content: base },
-        ],
-      }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) return null;
-    const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-    const text = data.choices?.[0]?.message?.content?.trim();
-    return text || null;
-  } catch {
-    return null;
-  }
+  return completeChat({
+    model: settings.llmModel,
+    system:
+      "你是A股持仓复盘助手。只能使用用户给出的数字，不要编造价格、新闻或财务数据。输出中文，包含：今日风向、量能与换手、主力资金、相对成本、集中度、明日观察点。明确说明不构成投资建议。",
+    user: base,
+    timeoutMs: 45000,
+  });
 }
 
 export async function runDailyReport(options: { manual?: boolean } = {}) {
@@ -202,7 +215,8 @@ export async function runDailyReport(options: { manual?: boolean } = {}) {
     const { holdings, sample } = await activeHoldings();
     const market = await fetchQuotes(holdings);
     const quotes = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
-    const base = ruleReport(holdings, quotes, market.index, sample);
+    const tapes = await analyzeTape(holdings, market.quotes, market.index);
+    const base = `${ruleReport(holdings, quotes, market.index, sample)}\n\n盘口数据：\n${tapeDigest(holdings, tapes)}`;
     const generated = await llmReport(base, settings);
     const body = [
       `${clock.date} 持股风向`,

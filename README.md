@@ -24,7 +24,9 @@ npm run dev -- -H 127.0.0.1 -p 43187
 
 ## 模型
 
-未配置 `LLM_API_KEY` 时，日报使用行情和持仓成本做规则分析。配置密钥后，会在这些数字之上生成风向说明。默认接口是 DeepSeek 的 `https://api.deepseek.com/v1`，模型名默认 `deepseek-chat`。也可用服务器环境变量 `LLM_BASE_URL`（须为 https，且不能指向内网）和 `LLM_MODEL` 覆盖。手动生成日报有一分钟间隔，并只保留最近 40 份。
+未配置 `LLM_API_KEY` 时，盘中检查和日报使用行情、量能、换手和主力资金做规则观察。配置密钥后，会按专业提示词再写一版操盘观察。默认接口是 DeepSeek 的 `https://api.deepseek.com/v1`，模型名默认 `deepseek-flash`，对应当前的 DeepSeek-V4.1-Flash-1214。设置页也可以改成 `deepseek-v4-pro`。也可用服务器环境变量 `LLM_BASE_URL`（须为 https，且不能指向内网）和 `LLM_MODEL` 覆盖。手动生成日报有一分钟间隔，并只保留最近 40 份。
+
+盘中检查会对比今日和昨日的分时、成交量、换手和涨跌，并读取主力与超大单净流入。放量、涨跌达到阈值或大单异动时会提醒。页面上可以点开一只股票看曲线和实际数字。
 
 飞书提醒使用群自定义机器人的 Webhook，不是开放平台应用的 App ID 和 App Secret。
 

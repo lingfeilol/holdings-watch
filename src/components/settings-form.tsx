@@ -157,16 +157,20 @@ export function SettingsForm() {
                 onChange={(event) => setSettings({ ...settings, dailyReportTime: event.target.value })}
               />
             </Field>
-            <Field label="模型名称">
-              <Input
-                value={settings.llmModel}
+            <Field label="模型">
+              <select
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+                value={settings.llmModel === "deepseek-v4-pro" ? "deepseek-v4-pro" : "deepseek-flash"}
                 onChange={(event) => setSettings({ ...settings, llmModel: event.target.value })}
-              />
+              >
+                <option value="deepseek-flash">DeepSeek Flash，当前为 V4.1-Flash-1214</option>
+                <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
+              </select>
             </Field>
             <p className="text-sm text-muted-foreground">
               {settings.llmConfigured
-                ? "已配置模型密钥，日报会在规则数据之上生成风向说明。接口地址只使用服务器上的 LLM_BASE_URL，未设置时走默认地址。"
-                : "还没有模型密钥。日报会先用行情和持仓成本做规则分析。密钥在应用的 App Secrets 里填写 LLM_API_KEY。"}
+                ? "已配置模型密钥。默认使用 DeepSeek Flash，盘中检查和日报都会按这个模型写观察。接口地址只使用服务器上的 LLM_BASE_URL。"
+                : "还没有模型密钥。盘中检查会先用行情、量能和资金做规则观察。密钥在应用的 App Secrets 里填写 LLM_API_KEY。"}
             </p>
           </section>
 

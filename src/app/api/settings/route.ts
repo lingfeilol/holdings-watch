@@ -1,5 +1,6 @@
 import { rejectCrossSite, requireViewer } from "@/lib/http";
 import { parseReportTime } from "@/lib/market";
+import { allowedLlmModel } from "@/lib/llm";
 import { assertWebhook } from "@/lib/notify";
 import { getSettings, saveSettings, toPublicSettings } from "@/lib/store";
 import type { Settings } from "@/lib/types";
@@ -45,7 +46,11 @@ export async function PUT(request: Request) {
     patch.alertChangePct = pct;
   }
   if (typeof body.llmModel === "string" && body.llmModel.trim()) {
-    patch.llmModel = body.llmModel.trim().slice(0, 80);
+    const model = allowedLlmModel(body.llmModel);
+    if (!model) {
+      return Response.json({ error: "模型只能选 DeepSeek Flash 或 DeepSeek V4 Pro" }, { status: 400 });
+    }
+    patch.llmModel = model;
   }
 
   try {

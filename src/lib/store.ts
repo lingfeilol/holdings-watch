@@ -1,5 +1,6 @@
 import { sql } from "./db";
 import { maskSecret } from "./http";
+import { llmModel } from "./llm";
 import { SAMPLE_HOLDINGS } from "./sample";
 import type { AlertRecord, Holding, PublicSettings, ReportRecord, Settings } from "./types";
 
@@ -68,7 +69,7 @@ export function toPublicSettings(settings: Settings): PublicSettings {
     alertChangePct: settings.alertChangePct,
     sendQuietDigest: settings.sendQuietDigest,
     llmBaseUrl: settings.llmBaseUrl,
-    llmModel: settings.llmModel,
+    llmModel: llmModel(settings.llmModel),
     updatedAt: settings.updatedAt,
     feishuConfigured: settings.feishuWebhook !== "",
     wecomConfigured: settings.wecomWebhook !== "",

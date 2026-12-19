@@ -1,5 +1,6 @@
 import { isTradingDay, isTradingSession, quoteSymbol, shanghaiNow } from "@/lib/market";
 import { fetchQuotes } from "@/lib/quotes";
+import { analyzeTape } from "@/lib/tape";
 import { requireViewer } from "@/lib/http";
 import { activeHoldings, brokerConnected, getJobState, getSettings, listAlerts, listReports, toPublicSettings } from "@/lib/store";
 
@@ -17,6 +18,7 @@ export async function GET(request: Request) {
   ]);
   const market = await fetchQuotes(book.holdings);
   const quotes = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
+  const tapes = await analyzeTape(book.holdings, market.quotes, market.index);
   const rows = book.holdings.map((holding) => {
     const quote = quotes.get(quoteSymbol(holding.code, holding.market));
     const price = quote?.price ?? null;
@@ -25,7 +27,13 @@ export async function GET(request: Request) {
       price !== null && holding.costPrice
         ? ((price - holding.costPrice) / holding.costPrice) * 100
         : null;
-    return { ...holding, quote: quote ?? null, marketValue, pnlPct };
+    return {
+      ...holding,
+      quote: quote ?? null,
+      marketValue,
+      pnlPct,
+      tape: tapes.get(quoteSymbol(holding.code, holding.market)) ?? null,
+    };
   });
   const totalValue = rows.reduce((sum, row) => sum + (row.marketValue ?? 0), 0);
   return Response.json({
