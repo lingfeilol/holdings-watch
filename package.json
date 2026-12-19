@@ -1,11 +1,13 @@
 {
   "name": "holdings-watch",
   "version": "0.1.0",
-  "private": true,
+  "private": false,
+  "license": "MIT",
   "scripts": {
     "dev": "next dev",
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start",
+    "migrate": "node scripts/migrate.mjs",
     "lint": "eslint"
   },
   "dependencies": {

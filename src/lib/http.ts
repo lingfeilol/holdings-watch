@@ -1,6 +1,27 @@
 import { requireIdentity } from "../../cursor/identity";
+import { grokBuildHosted, localDev, selfHostEnabled } from "./self-host-mode";
+import { selfHostPassword, selfHostSessionOk } from "./self-host";
+
+export type Viewer = {
+  sub: string;
+  stage?: string;
+};
 
 export async function requireViewer(request: Request, options: { write?: boolean } = {}) {
+  if (selfHostEnabled()) {
+    if (selfHostPassword().length < 8) {
+      return Response.json({ error: "自建环境还没有设置至少 8 位的 SELF_HOST_PASSWORD" }, { status: 503 });
+    }
+    if (!selfHostSessionOk(request)) {
+      return Response.json({ error: "请先输入访问口令" }, { status: 401 });
+    }
+    return { sub: "self-host", stage: "production" } satisfies Viewer;
+  }
+
+  if (!grokBuildHosted() && !localDev()) {
+    return Response.json({ error: "当前环境不能确认访问者" }, { status: 401 });
+  }
+
   const identity = await requireIdentity(request);
   if (identity instanceof Response) return identity;
   if (options.write && identity.stage === "preview") {
