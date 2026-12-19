@@ -1,6 +1,7 @@
-import { requireIdentity } from "../../cursor/identity";
+import { requireIdentity, requireTeamRole, type VerifiedIdentity } from "../../cursor/identity";
 import { grokBuildHosted, localDev, selfHostEnabled } from "./self-host-mode";
 import { selfHostPassword, selfHostSessionOk } from "./self-host";
+import { claimAppOwner, getAppOwner } from "./store";
 
 export type Viewer = {
   sub: string;
@@ -24,10 +25,39 @@ export async function requireViewer(request: Request, options: { write?: boolean
 
   const identity = await requireIdentity(request);
   if (identity instanceof Response) return identity;
+  const denied = await denyUnlessOwner(identity);
+  if (denied) return denied;
   if (options.write && identity.stage === "preview") {
     return Response.json({ error: "预览环境不能改动数据" }, { status: 403 });
   }
   return identity;
+}
+
+async function denyUnlessOwner(identity: VerifiedIdentity): Promise<Response | null> {
+  if (identity.appVisibility === "team") {
+    const role = requireTeamRole(identity, ["admin", "member"]);
+    return role instanceof Response ? role : null;
+  }
+
+  const owner = await getAppOwner();
+  if (identity.kind === "person") {
+    if (identity.userId <= 0) {
+      return Response.json({ error: "无法确认访问者" }, { status: 403 });
+    }
+    if (!owner) {
+      await claimAppOwner(identity.sub, identity.userId);
+      const claimed = await getAppOwner();
+      if (claimed?.ownerUserId === identity.userId) return null;
+      return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
+    }
+    if (owner.ownerUserId === identity.userId) return null;
+    return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
+  }
+
+  if (!owner || identity.ownerUserId === undefined || identity.ownerUserId !== owner.ownerUserId) {
+    return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
+  }
+  return null;
 }
 
 export function rejectCrossSite(request: Request): Response | null {

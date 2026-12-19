@@ -1,5 +1,5 @@
 import { rejectCrossSite, requireViewer } from "@/lib/http";
-import { markError, replaceTzzbHoldings } from "@/lib/store";
+import { getJobState, markError, markManualSync, replaceTzzbHoldings } from "@/lib/store";
 import { syncLedgerHoldings } from "@/lib/tzzb";
 
 export async function POST(request: Request) {
@@ -7,6 +7,12 @@ export async function POST(request: Request) {
   if (viewer instanceof Response) return viewer;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
+  const state = await getJobState();
+  const last = state?.last_manual_sync_at ? new Date(state.last_manual_sync_at).getTime() : 0;
+  if (last && Date.now() - last < 60_000) {
+    return Response.json({ error: "同步刚做过，请一分钟后再试。" }, { status: 429 });
+  }
+  await markManualSync();
   try {
     const holdings = await syncLedgerHoldings();
     await replaceTzzbHoldings(holdings);

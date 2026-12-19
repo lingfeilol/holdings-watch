@@ -165,6 +165,32 @@ function mapHolding(row: HoldingRow): Holding {
   };
 }
 
+export const HOLDING_LIMIT = 40;
+
+export async function getAppOwner(): Promise<{ ownerSub: string; ownerUserId: number } | null> {
+  const rows = await sql<{ owner_sub: string; owner_user_id: number }>(
+    "select owner_sub, owner_user_id from app_owner where id = 1",
+  );
+  const row = rows[0];
+  return row ? { ownerSub: row.owner_sub, ownerUserId: Number(row.owner_user_id) } : null;
+}
+
+export async function claimAppOwner(ownerSub: string, ownerUserId: number): Promise<void> {
+  await sql(
+    `insert into app_owner (id, owner_sub, owner_user_id)
+     values (1, $1, $2)
+     on conflict (id) do nothing`,
+    [ownerSub, ownerUserId],
+  );
+}
+
+export async function countLiveHoldings(): Promise<number> {
+  const rows = await sql<{ count: string | number }>(
+    "select count(*)::int as count from holdings where source in ('manual', 'tzzb')",
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
 export async function listStoredHoldings(): Promise<Holding[]> {
   const rows = await sql<HoldingRow>(
     "select id, source, account_name, code, name, market, shares, cost_price from holdings order by code",
@@ -182,8 +208,13 @@ export async function activeHoldings(): Promise<{ holdings: Holding[]; sample: b
 
 export async function replaceTzzbHoldings(holdings: Holding[]): Promise<void> {
   const unique = [...new Map(holdings.map((holding) => [holding.id, holding])).values()];
+  const manual = await sql<{ count: string | number }>(
+    "select count(*)::int as count from holdings where source = 'manual'",
+  );
+  const room = Math.max(0, HOLDING_LIMIT - Number(manual[0]?.count ?? 0));
+  const kept = unique.slice(0, room);
   await sql("delete from holdings where source = 'tzzb'");
-  for (const holding of unique) {
+  for (const holding of kept) {
     await sql(
       `insert into holdings (id, source, account_name, code, name, market, shares, cost_price, updated_at)
        values ($1, 'tzzb', $2, $3, $4, $5, $6, $7, now())`,
@@ -207,6 +238,9 @@ export async function addManualHolding(input: {
   shares: number;
   costPrice: number | null;
 }): Promise<void> {
+  if ((await countLiveHoldings()) >= HOLDING_LIMIT) {
+    throw new Error(`持仓最多 ${HOLDING_LIMIT} 只`);
+  }
   const id = `manual-${input.code}-${Date.now()}`;
   await sql(
     `insert into holdings (id, source, account_name, code, name, market, shares, cost_price)
@@ -309,9 +343,11 @@ export async function getJobState() {
     last_close_auction_date: string | null;
     last_manual_monitor_at: string | Date | null;
     last_manual_auction_at: string | Date | null;
+    last_manual_sync_at: string | Date | null;
+    last_notify_test_at: string | Date | null;
     last_error: string | null;
   }>(
-    "select last_monitor_at, last_monitor_summary, last_report_date, last_open_auction_date, last_close_auction_date, last_manual_monitor_at, last_manual_auction_at, last_error from job_state where id = 1",
+    "select last_monitor_at, last_monitor_summary, last_report_date, last_open_auction_date, last_close_auction_date, last_manual_monitor_at, last_manual_auction_at, last_manual_sync_at, last_notify_test_at, last_error from job_state where id = 1",
   );
   return rows[0] ?? null;
 }
@@ -329,6 +365,14 @@ export async function markManualMonitor(): Promise<void> {
 
 export async function markManualAuction(): Promise<void> {
   await sql("update job_state set last_manual_auction_at = now() where id = 1");
+}
+
+export async function markManualSync(): Promise<void> {
+  await sql("update job_state set last_manual_sync_at = now() where id = 1");
+}
+
+export async function markNotifyTest(): Promise<void> {
+  await sql("update job_state set last_notify_test_at = now() where id = 1");
 }
 
 export async function markReport(date: string, error: string | null): Promise<void> {

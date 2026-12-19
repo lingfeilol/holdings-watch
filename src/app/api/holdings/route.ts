@@ -21,7 +21,13 @@ export async function POST(request: Request) {
   if (cost !== null && (!Number.isFinite(cost) || cost <= 0)) {
     return Response.json({ error: "成本价无效" }, { status: 400 });
   }
-  await addManualHolding({ code, name: quote.name, market, shares, costPrice: cost });
+  try {
+    await addManualHolding({ code, name: quote.name, market, shares, costPrice: cost });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "保存失败";
+    const status = message.includes("最多") ? 400 : 500;
+    return Response.json({ error: message }, { status });
+  }
   return Response.json({ ok: true, name: quote.name });
 }
 
