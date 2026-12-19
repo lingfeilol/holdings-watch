@@ -1,5 +1,6 @@
+import { analyzeAuction, auctionDigest } from "./auction";
 import { completeChat } from "./llm";
-import { isTradingDay, isTradingSession, parseReportTime, quoteSymbol, shanghaiNow } from "./market";
+import { auctionWindow, isTradingDay, isTradingSession, parseReportTime, quoteSymbol, shanghaiNow, type AuctionPhase } from "./market";
 import { deliver } from "./notify";
 import { fetchQuotes } from "./quotes";
 import { analyzeTape, tapeDigest } from "./tape";
@@ -11,6 +12,7 @@ import {
   insertAlert,
   insertReport,
   latestReportAt,
+  markAuction,
   markError,
   markMonitor,
   markReport,
@@ -289,6 +291,67 @@ export async function runDailyReport(options: { manual?: boolean } = {}) {
   }
 }
 
+const AUCTION_PROMPT =
+  "你是A股集合竞价观察助手。只能使用用户给出的竞价价格、成交、均线、成本和相对指数数字，不要编造新闻、财务、目标价或未提供的行情。逐只说明竞价结果相对昨收、成本和均线的位置，以及开盘或次日先观察什么。操作意见只能是持有观察、减仓警惕、不宜追高、等待确认之一。不要给出具体买卖数量。结尾写明不构成投资建议。";
+
+let auctionInFlight = false;
+
+export async function runAuction(phase: AuctionPhase, options: { manual?: boolean } = {}) {
+  if (auctionInFlight) throw new Error("竞价分析正在进行，请稍后再试。");
+  auctionInFlight = true;
+  try {
+    const settings = await getSettings();
+    const clock = shanghaiNow();
+    const ledgerError = await refreshLedgerIfConnected();
+    const { holdings, sample } = await activeHoldings();
+    const market = await fetchQuotes(holdings);
+    const auction = await analyzeAuction(phase, holdings, market.quotes, market.index);
+    const digest = auctionDigest(phase, auction.views, auction.indexLine);
+    const generated = await completeChat({
+      model: settings.llmModel,
+      system: AUCTION_PROMPT,
+      user: `${sample ? "这些是示例持仓，不是用户真实账户。\n" : ""}${phase === "open" ? "这是早盘集合竞价结果。\n" : "这是尾盘集合竞价结果。\n"}${digest}`,
+    });
+    const title = phase === "open" ? "早盘集合竞价" : "尾盘集合竞价";
+    const lines = [
+      `${clock.label} 北京时间`,
+      auction.tradeDate ? `竞价数据日期 ${auction.tradeDate}` : "竞价数据日期暂缺",
+      sample ? "当前使用示例持仓，不是你的真实账户。" : "持仓来自已保存的账本或手工记录。",
+      phase === "open"
+        ? "这是 9:15 至 9:25 早盘集合竞价的结果观察。9:30 开盘后价格仍可能变化。"
+        : "这是 14:57 至 15:00 尾盘集合竞价的结果观察。",
+      "",
+      generated ? `竞价观察：\n${generated}` : "竞价观察（规则）：",
+      generated ? "" : digest,
+      generated ? `\n原始数据：\n${digest}` : "",
+      market.error ?? "",
+      ledgerError ? `账本同步未完成：${ledgerError}` : "",
+      "以上观察不构成投资建议，也不会下单。",
+    ].filter((line) => line !== "");
+    const body = lines.join("\n");
+    const delivered = await deliver(settings, title, body);
+    await insertAlert({
+      id: `alert-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      kind: phase === "open" ? "auction_open" : "auction_close",
+      title,
+      body,
+      delivered,
+    });
+    await pruneAlerts(200);
+    const dataReady = auction.views.some((view) => view.price !== null && view.note === null);
+    if (!options.manual || auctionWindow(phase, clock)) {
+      if (dataReady || options.manual) await markAuction(phase, clock.date, market.error || ledgerError);
+      else await markError(market.error || ledgerError || "竞价数据暂缺");
+    } else if (ledgerError || market.error) {
+      await markError(ledgerError || market.error || "");
+    }
+    return { title, body, delivered, sample, clock: clock.label, tradeDate: auction.tradeDate };
+  } finally {
+    auctionInFlight = false;
+  }
+}
+
 export async function schedulerTick() {
   const settings = await getSettings();
   const state = await getJobState();
@@ -300,6 +363,13 @@ export async function schedulerTick() {
     const last = state?.last_monitor_at ? new Date(state.last_monitor_at).getTime() : 0;
     const due = Date.now() - last >= settings.monitorIntervalMinutes * 60_000;
     if (inWindow && due) await runMonitor();
+  }
+
+  if (settings.openAuctionEnabled && auctionWindow("open", clock) && state?.last_open_auction_date !== clock.date) {
+    await runAuction("open");
+  }
+  if (settings.closeAuctionEnabled && auctionWindow("close", clock) && state?.last_close_auction_date !== clock.date) {
+    await runAuction("close");
   }
 
   if (

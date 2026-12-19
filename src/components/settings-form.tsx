@@ -15,6 +15,8 @@ type Settings = {
   dailyReportTime: string;
   alertChangePct: number;
   sendQuietDigest: boolean;
+  openAuctionEnabled: boolean;
+  closeAuctionEnabled: boolean;
   llmModel: string;
   feishuConfigured: boolean;
   wecomConfigured: boolean;
@@ -140,6 +142,23 @@ export function SettingsForm() {
               label="没有触及阈值时也发送巡检摘要"
               checked={settings.sendQuietDigest}
               onChange={(sendQuietDigest) => setSettings({ ...settings, sendQuietDigest })}
+            />
+          </section>
+
+          <section className="space-y-4">
+            <h2 className="text-lg font-medium">集合竞价</h2>
+            <p className="text-sm text-muted-foreground">
+              早盘在 9:25 竞价结果出来后分析一次，尾盘在 15:00 收盘竞价结束后分析一次。每个交易日各推送一次。
+            </p>
+            <Toggle
+              label="早盘集合竞价分析并推送"
+              checked={settings.openAuctionEnabled}
+              onChange={(openAuctionEnabled) => setSettings({ ...settings, openAuctionEnabled })}
+            />
+            <Toggle
+              label="尾盘集合竞价分析并推送"
+              checked={settings.closeAuctionEnabled}
+              onChange={(closeAuctionEnabled) => setSettings({ ...settings, closeAuctionEnabled })}
             />
           </section>
 

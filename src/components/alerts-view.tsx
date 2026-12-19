@@ -30,7 +30,7 @@ export function AlertsView() {
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {alerts && alerts.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border px-4 py-8 text-sm text-muted-foreground">
-          还没有提醒。到持仓页点“立即检查”，或等自动巡检跑完。
+          还没有提醒。到持仓页点“立即检查”或竞价分析，或等自动巡检、集合竞价推送跑完。
         </p>
       ) : null}
       <div className="space-y-4">

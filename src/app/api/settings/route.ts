@@ -24,6 +24,8 @@ export async function PUT(request: Request) {
   if (typeof body.tradingHoursOnly === "boolean") patch.tradingHoursOnly = body.tradingHoursOnly;
   if (typeof body.dailyReportEnabled === "boolean") patch.dailyReportEnabled = body.dailyReportEnabled;
   if (typeof body.sendQuietDigest === "boolean") patch.sendQuietDigest = body.sendQuietDigest;
+  if (typeof body.openAuctionEnabled === "boolean") patch.openAuctionEnabled = body.openAuctionEnabled;
+  if (typeof body.closeAuctionEnabled === "boolean") patch.closeAuctionEnabled = body.closeAuctionEnabled;
 
   if (body.monitorIntervalMinutes !== undefined) {
     const minutes = Number(body.monitorIntervalMinutes);

@@ -85,6 +85,8 @@ export type Settings = {
   dailyReportTime: string;
   alertChangePct: number;
   sendQuietDigest: boolean;
+  openAuctionEnabled: boolean;
+  closeAuctionEnabled: boolean;
   feishuWebhook: string;
   wecomWebhook: string;
   dingtalkWebhook: string;

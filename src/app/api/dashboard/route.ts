@@ -1,4 +1,4 @@
-import { isTradingDay, isTradingSession, quoteSymbol, shanghaiNow } from "@/lib/market";
+import { isTradingDay, isTradingSession, quoteSymbol, sessionHint, shanghaiNow } from "@/lib/market";
 import { fetchQuotes } from "@/lib/quotes";
 import { analyzeTape } from "@/lib/tape";
 import { requireViewer } from "@/lib/http";
@@ -50,6 +50,7 @@ export async function GET(request: Request) {
     clock: clock.label,
     tradingDay: isTradingDay(clock),
     tradingSession: isTradingSession(clock),
+    sessionHint: sessionHint(clock),
     sample: book.sample,
     connected,
     quoteError: market.error,

@@ -12,6 +12,8 @@ type SettingsRow = {
   daily_report_time: string;
   alert_change_pct: string | number;
   send_quiet_digest: boolean;
+  open_auction_enabled: boolean;
+  close_auction_enabled: boolean;
   feishu_webhook: string | null;
   wecom_webhook: string | null;
   dingtalk_webhook: string | null;
@@ -48,6 +50,8 @@ function mapSettings(row: SettingsRow): Settings {
     dailyReportTime: row.daily_report_time,
     alertChangePct: Number(row.alert_change_pct),
     sendQuietDigest: row.send_quiet_digest,
+    openAuctionEnabled: row.open_auction_enabled,
+    closeAuctionEnabled: row.close_auction_enabled,
     feishuWebhook: row.feishu_webhook ?? "",
     wecomWebhook: row.wecom_webhook ?? "",
     dingtalkWebhook: row.dingtalk_webhook ?? "",
@@ -68,6 +72,8 @@ export function toPublicSettings(settings: Settings): PublicSettings {
     dailyReportTime: settings.dailyReportTime,
     alertChangePct: settings.alertChangePct,
     sendQuietDigest: settings.sendQuietDigest,
+    openAuctionEnabled: settings.openAuctionEnabled,
+    closeAuctionEnabled: settings.closeAuctionEnabled,
     llmBaseUrl: settings.llmBaseUrl,
     llmModel: llmModel(settings.llmModel),
     updatedAt: settings.updatedAt,
@@ -108,13 +114,15 @@ export async function saveSettings(patch: Partial<Settings> & { clear?: string[]
       daily_report_time = $5,
       alert_change_pct = $6,
       send_quiet_digest = $7,
-      feishu_webhook = $8,
-      wecom_webhook = $9,
-      dingtalk_webhook = $10,
-      dingtalk_secret = $11,
-      pushplus_token = $12,
-      llm_base_url = $13,
-      llm_model = $14,
+      open_auction_enabled = $8,
+      close_auction_enabled = $9,
+      feishu_webhook = $10,
+      wecom_webhook = $11,
+      dingtalk_webhook = $12,
+      dingtalk_secret = $13,
+      pushplus_token = $14,
+      llm_base_url = $15,
+      llm_model = $16,
       updated_at = now()
     where id = 1`,
     [
@@ -125,6 +133,8 @@ export async function saveSettings(patch: Partial<Settings> & { clear?: string[]
       next.dailyReportTime,
       next.alertChangePct,
       next.sendQuietDigest,
+      next.openAuctionEnabled,
+      next.closeAuctionEnabled,
       next.feishuWebhook || null,
       next.wecomWebhook || null,
       next.dingtalkWebhook || null,
@@ -290,8 +300,12 @@ export async function getJobState() {
     last_monitor_at: string | Date | null;
     last_monitor_summary: string | null;
     last_report_date: string | null;
+    last_open_auction_date: string | null;
+    last_close_auction_date: string | null;
     last_error: string | null;
-  }>("select last_monitor_at, last_monitor_summary, last_report_date, last_error from job_state where id = 1");
+  }>(
+    "select last_monitor_at, last_monitor_summary, last_report_date, last_open_auction_date, last_close_auction_date, last_error from job_state where id = 1",
+  );
   return rows[0] ?? null;
 }
 
@@ -304,6 +318,14 @@ export async function markMonitor(summary: string, error: string | null): Promis
 
 export async function markReport(date: string, error: string | null): Promise<void> {
   await sql("update job_state set last_report_date = $1, last_error = $2 where id = 1", [date, error]);
+}
+
+export async function markAuction(phase: "open" | "close", date: string, error: string | null): Promise<void> {
+  if (phase === "open") {
+    await sql("update job_state set last_open_auction_date = $1, last_error = $2 where id = 1", [date, error]);
+    return;
+  }
+  await sql("update job_state set last_close_auction_date = $1, last_error = $2 where id = 1", [date, error]);
 }
 
 export async function markError(error: string): Promise<void> {

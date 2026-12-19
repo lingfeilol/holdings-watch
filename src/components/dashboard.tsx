@@ -30,6 +30,7 @@ type DashboardData = {
   clock: string;
   tradingDay: boolean;
   tradingSession: boolean;
+  sessionHint: string;
   sample: boolean;
   connected: boolean;
   quoteError: string | null;
@@ -214,7 +215,7 @@ export function Dashboard() {
       {data ? (
         <div className="space-y-6">
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="北京时间" value={data.clock} hint={data.tradingSession ? "交易时段" : data.tradingDay ? "今日已收盘或未开盘" : "今日休市"} />
+            <Stat label="北京时间" value={data.clock} hint={data.sessionHint} />
             <Stat
               label="上证指数"
               value={data.index ? data.index.price.toFixed(2) : "—"}
@@ -259,6 +260,8 @@ export function Dashboard() {
               </>
             ) : null}
             <Button variant="secondary" onClick={() => run("/api/monitor", "巡检")} disabled={busy !== null}>立即检查</Button>
+            <Button variant="secondary" onClick={() => run("/api/auction?phase=open", "早盘竞价")} disabled={busy !== null}>早盘竞价分析</Button>
+            <Button variant="secondary" onClick={() => run("/api/auction?phase=close", "尾盘竞价")} disabled={busy !== null}>尾盘竞价分析</Button>
             <Button variant="secondary" onClick={() => run("/api/report", "日报")} disabled={busy !== null}>生成今日风向</Button>
           </div>
 

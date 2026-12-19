@@ -126,6 +126,26 @@ export function isTradingSession(clock = shanghaiNow()): boolean {
   return morning || afternoon;
 }
 
+export type AuctionPhase = "open" | "close";
+
+/** 早盘竞价 9:25 出结果后推送；尾盘竞价 15:00 出结果后推送。窗口留给调度补跑。 */
+export function auctionWindow(phase: AuctionPhase, clock = shanghaiNow()): boolean {
+  if (!isTradingDay(clock)) return false;
+  if (phase === "open") return clock.minutes >= 9 * 60 + 25 && clock.minutes < 9 * 60 + 35;
+  return clock.minutes >= 15 * 60 && clock.minutes < 15 * 60 + 10;
+}
+
+export function sessionHint(clock = shanghaiNow()): string {
+  if (!isTradingDay(clock)) return "今日休市";
+  if (clock.minutes >= 9 * 60 + 15 && clock.minutes < 9 * 60 + 25) return "早盘集合竞价";
+  if (clock.minutes >= 9 * 60 + 25 && clock.minutes < 9 * 60 + 30) return "早盘竞价已结束，等待开盘";
+  if (clock.minutes >= 14 * 60 + 57 && clock.minutes < 15 * 60) return "尾盘集合竞价";
+  if (isTradingSession(clock)) return "交易时段";
+  if (clock.minutes < 9 * 60 + 15) return "今日未开盘";
+  if (clock.minutes < 13 * 60) return "午间休市";
+  return "今日已收盘";
+}
+
 export function marketOf(code: string): "sh" | "sz" | "bj" {
   if (code.startsWith("6") || code.startsWith("5") || code.startsWith("9")) return "sh";
   if (code.startsWith("4") || code.startsWith("8")) return "bj";
