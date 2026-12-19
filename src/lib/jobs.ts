@@ -1,3 +1,4 @@
+import { llmBaseUrl, llmModel } from "./llm";
 import { isTradingDay, isTradingSession, parseReportTime, quoteSymbol, shanghaiNow } from "./market";
 import { deliver } from "./notify";
 import { fetchQuotes } from "./quotes";
@@ -8,9 +9,11 @@ import {
   getSettings,
   insertAlert,
   insertReport,
+  latestReportAt,
   markError,
   markMonitor,
   markReport,
+  pruneReports,
   replaceTzzbHoldings,
 } from "./store";
 import { syncLedgerHoldings } from "./tzzb";
@@ -139,11 +142,20 @@ function ruleReport(
   return lines.join("\n");
 }
 
-async function llmReport(base: string, settings: { llmBaseUrl: string; llmModel: string }): Promise<string | null> {
+const MANUAL_REPORT_COOLDOWN_MS = 60_000;
+const REPORT_KEEP = 40;
+let reportInFlight = false;
+
+export class ReportBusyError extends Error {
+  status = 429;
+}
+
+async function llmReport(base: string, settings: { llmModel: string }): Promise<string | null> {
   const key = process.env.LLM_API_KEY?.trim();
   if (!key) return null;
-  const baseUrl = (process.env.LLM_BASE_URL?.trim() || settings.llmBaseUrl).replace(/\/$/, "");
-  const model = process.env.LLM_MODEL?.trim() || settings.llmModel;
+  const baseUrl = llmBaseUrl();
+  if (!baseUrl) return null;
+  const model = llmModel(settings.llmModel);
   try {
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -175,36 +187,49 @@ async function llmReport(base: string, settings: { llmBaseUrl: string; llmModel:
 }
 
 export async function runDailyReport(options: { manual?: boolean } = {}) {
-  const settings = await getSettings();
-  const clock = shanghaiNow();
-  const ledgerError = await refreshLedgerIfConnected();
-  const { holdings, sample } = await activeHoldings();
-  const market = await fetchQuotes(holdings);
-  const quotes = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
-  const base = ruleReport(holdings, quotes, market.index, sample);
-  const generated = await llmReport(base, settings);
-  const body = [
-    `${clock.date} 持股风向`,
-    generated ?? base,
-    generated ? `\n原始数据：\n${base}` : "",
-    ledgerError ? `\n账本同步未完成：${ledgerError}` : "",
-    market.error ? `\n${market.error}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const title = `${clock.date} 持股风向与预期`;
-  const delivered = await deliver(settings, title, body);
-  await insertReport({
-    id: `report-${Date.now()}`,
-    createdAt: new Date().toISOString(),
-    reportDate: clock.date,
-    title,
-    body: `${body}\n\n推送：${delivered}`,
-    source: generated ? "模型分析" : "规则分析",
-  });
-  if (!options.manual) await markReport(clock.date, ledgerError || market.error);
-  else await markError(ledgerError || market.error || "");
-  return { title, body, delivered, source: generated ? "模型分析" : "规则分析" };
+  if (reportInFlight) throw new ReportBusyError("日报正在生成，请稍后再试。");
+  reportInFlight = true;
+  try {
+    if (options.manual) {
+      const latest = await latestReportAt();
+      if (latest && Date.now() - latest < MANUAL_REPORT_COOLDOWN_MS) {
+        throw new ReportBusyError("日报刚生成过，请一分钟后再试。");
+      }
+    }
+    const settings = await getSettings();
+    const clock = shanghaiNow();
+    const ledgerError = await refreshLedgerIfConnected();
+    const { holdings, sample } = await activeHoldings();
+    const market = await fetchQuotes(holdings);
+    const quotes = new Map(market.quotes.map((quote) => [quote.symbol, quote]));
+    const base = ruleReport(holdings, quotes, market.index, sample);
+    const generated = await llmReport(base, settings);
+    const body = [
+      `${clock.date} 持股风向`,
+      generated ?? base,
+      generated ? `\n原始数据：\n${base}` : "",
+      ledgerError ? `\n账本同步未完成：${ledgerError}` : "",
+      market.error ? `\n${market.error}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const title = `${clock.date} 持股风向与预期`;
+    const delivered = await deliver(settings, title, body);
+    await insertReport({
+      id: `report-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      reportDate: clock.date,
+      title,
+      body: `${body}\n\n推送：${delivered}`,
+      source: generated ? "模型分析" : "规则分析",
+    });
+    await pruneReports(REPORT_KEEP);
+    if (!options.manual) await markReport(clock.date, ledgerError || market.error);
+    else await markError(ledgerError || market.error || "");
+    return { title, body, delivered, source: generated ? "模型分析" : "规则分析" };
+  } finally {
+    reportInFlight = false;
+  }
 }
 
 export async function schedulerTick() {
@@ -227,6 +252,10 @@ export async function schedulerTick() {
     clock.minutes >= reportMinutes &&
     state?.last_report_date !== clock.date
   ) {
-    await runDailyReport();
+    try {
+      await runDailyReport();
+    } catch (error) {
+      if (!(error instanceof ReportBusyError)) throw error;
+    }
   }
 }

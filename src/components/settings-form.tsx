@@ -15,7 +15,6 @@ type Settings = {
   dailyReportTime: string;
   alertChangePct: number;
   sendQuietDigest: boolean;
-  llmBaseUrl: string;
   llmModel: string;
   feishuConfigured: boolean;
   wecomConfigured: boolean;
@@ -158,12 +157,6 @@ export function SettingsForm() {
                 onChange={(event) => setSettings({ ...settings, dailyReportTime: event.target.value })}
               />
             </Field>
-            <Field label="模型地址">
-              <Input
-                value={settings.llmBaseUrl}
-                onChange={(event) => setSettings({ ...settings, llmBaseUrl: event.target.value })}
-              />
-            </Field>
             <Field label="模型名称">
               <Input
                 value={settings.llmModel}
@@ -172,7 +165,7 @@ export function SettingsForm() {
             </Field>
             <p className="text-sm text-muted-foreground">
               {settings.llmConfigured
-                ? "已配置模型密钥，日报会在规则数据之上生成风向说明。"
+                ? "已配置模型密钥，日报会在规则数据之上生成风向说明。接口地址只使用服务器上的 LLM_BASE_URL，未设置时走默认地址。"
                 : "还没有模型密钥。日报会先用行情和持仓成本做规则分析。密钥在应用的 App Secrets 里填写 LLM_API_KEY。"}
             </p>
           </section>

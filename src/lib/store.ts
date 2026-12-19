@@ -330,6 +330,23 @@ export async function listAlerts(limit = 30): Promise<AlertRecord[]> {
   }));
 }
 
+export async function latestReportAt(): Promise<number | null> {
+  const rows = await sql<{ created_at: string | Date }>(
+    "select created_at from reports order by created_at desc limit 1",
+  );
+  if (!rows[0]) return null;
+  return new Date(rows[0].created_at).getTime();
+}
+
+export async function pruneReports(keep: number): Promise<void> {
+  await sql(
+    `delete from reports where id in (
+      select id from reports order by created_at desc offset $1
+    )`,
+    [keep],
+  );
+}
+
 export async function insertReport(report: ReportRecord): Promise<void> {
   await sql(
     "insert into reports (id, created_at, report_date, title, body, source) values ($1, $2, $3, $4, $5, $6)",

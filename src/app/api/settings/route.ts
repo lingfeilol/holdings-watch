@@ -40,15 +40,6 @@ export async function PUT(request: Request) {
     }
     patch.alertChangePct = pct;
   }
-  if (typeof body.llmBaseUrl === "string" && body.llmBaseUrl.trim()) {
-    try {
-      const url = new URL(body.llmBaseUrl.trim());
-      if (url.protocol !== "https:") throw new Error("bad");
-      patch.llmBaseUrl = url.toString().replace(/\/$/, "");
-    } catch {
-      return Response.json({ error: "模型地址必须是 https" }, { status: 400 });
-    }
-  }
   if (typeof body.llmModel === "string" && body.llmModel.trim()) {
     patch.llmModel = body.llmModel.trim().slice(0, 80);
   }
