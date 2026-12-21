@@ -80,6 +80,24 @@ npm start -- -H 127.0.0.1 -p 43187
 
 盘中检查会对比今日和昨日的分时、成交量、换手和涨跌，并看五日线、十日线、成本线，以及相对上证和所属市场指数的强弱。还会看股票当前跟随的板块，以及它和上证、板块、板块龙头是否共振。同一信号当天只在首次出现或明显加重时提醒。持仓页可以自选刷新间隔，并显示当日盈亏、浮盈浮亏和仓位。提醒记录只保留最近 200 条。
 
+## 发布后的自动检查
+
+设置页里的检查间隔、竞价和日报时间会保存下来。发布到 Grok Build 之后，网站不会自己一直挂着计时器，需要外部定时去调用 `POST /api/cron`。仓库里的 GitHub Actions 会在工作日北京时间交易时段每 5 分钟调用一次。
+
+在 GitHub 仓库 Secrets 里配置：
+
+- `HOLDINGS_WATCH_URL`：已发布的 Holdings Watch 地址
+- `CURSOR_APP_TOKEN`：所有者的 Grok Build API 密钥
+- `ZAOJIAN_WATCH_URL`：可选。填上后，同一次定时也会叫醒 Zaojian Watch
+
+私有应用要在请求头带上这把密钥：
+
+```bash
+curl -X POST -H "x-cursor-app-token: $CURSOR_APP_TOKEN" "$HOLDINGS_WATCH_URL/api/cron"
+```
+
+自建实例也可以设置 `CRON_SECRET`，再用 `Authorization: Bearer` 调用同一个接口。
+
 ## 数据
 
 - 本地和未配置数据库的自建实例使用 `.pglite/`。

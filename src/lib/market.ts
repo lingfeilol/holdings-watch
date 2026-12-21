@@ -131,8 +131,8 @@ export type AuctionPhase = "open" | "close";
 /** 早盘竞价 9:25 出结果后推送；尾盘竞价 15:00 出结果后推送。窗口留给调度补跑。 */
 export function auctionWindow(phase: AuctionPhase, clock = shanghaiNow()): boolean {
   if (!isTradingDay(clock)) return false;
-  if (phase === "open") return clock.minutes >= 9 * 60 + 25 && clock.minutes < 9 * 60 + 35;
-  return clock.minutes >= 15 * 60 && clock.minutes < 15 * 60 + 10;
+  if (phase === "open") return clock.minutes >= 9 * 60 + 25 && clock.minutes < 9 * 60 + 40;
+  return clock.minutes >= 15 * 60 && clock.minutes < 15 * 60 + 15;
 }
 
 export function sessionHint(clock = shanghaiNow()): string {

@@ -5,7 +5,9 @@ import { SELF_HOST_COOKIE, selfHostEnabled } from "@/lib/self-host-mode";
 export function proxy(request: NextRequest) {
   if (!selfHostEnabled()) return NextResponse.next();
   const { pathname } = request.nextUrl;
-  if (pathname === "/login" || pathname.startsWith("/api/login")) return NextResponse.next();
+  if (pathname === "/login" || pathname.startsWith("/api/login") || pathname === "/api/cron") {
+    return NextResponse.next();
+  }
 
   const cookie = request.cookies.get(SELF_HOST_COOKIE)?.value ?? "";
   if (cookie) return NextResponse.next();

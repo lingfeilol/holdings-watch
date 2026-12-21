@@ -1,0 +1,37 @@
+name: Wake scheduled checks
+
+on:
+  schedule:
+    # 北京时间工作日 09:00-16:55，每 5 分钟一次。GitHub 可能稍晚几分钟才启动。
+    - cron: "*/5 1-8 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tick Holdings Watch
+        env:
+          APP_URL: ${{ secrets.HOLDINGS_WATCH_URL }}
+          TOKEN: ${{ secrets.CURSOR_APP_TOKEN }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$TOKEN" ]; then
+            echo "Skip Holdings Watch: set HOLDINGS_WATCH_URL and CURSOR_APP_TOKEN."
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "x-cursor-app-token: ${TOKEN}" \
+            "${APP_URL%/}/api/cron"
+
+      - name: Tick Zaojian Watch
+        env:
+          APP_URL: ${{ secrets.ZAOJIAN_WATCH_URL }}
+          TOKEN: ${{ secrets.CURSOR_APP_TOKEN }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$TOKEN" ]; then
+            echo "Skip Zaojian Watch: set ZAOJIAN_WATCH_URL and CURSOR_APP_TOKEN."
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "x-cursor-app-token: ${TOKEN}" \
+            "${APP_URL%/}/api/cron"
