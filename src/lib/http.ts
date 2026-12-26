@@ -33,31 +33,53 @@ export async function requireViewer(request: Request, options: { write?: boolean
   return identity;
 }
 
+function publisherUserId(): number | null {
+  const raw = process.env.APP_OWNER_USER_ID?.trim() ?? "";
+  if (!/^\d+$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function callerUserId(identity: VerifiedIdentity): number | null {
+  if (identity.kind === "person") return identity.userId > 0 ? identity.userId : null;
+  if (identity.ownerUserId !== undefined && identity.ownerUserId > 0) return identity.ownerUserId;
+  return null;
+}
+
 async function denyUnlessOwner(identity: VerifiedIdentity): Promise<Response | null> {
   if (identity.appVisibility === "team") {
     const role = requireTeamRole(identity, ["admin", "member"]);
     return role instanceof Response ? role : null;
   }
 
+  const caller = callerUserId(identity);
+  if (!caller) {
+    return Response.json({ error: "无法确认访问者" }, { status: 403 });
+  }
+
+  const publisher = publisherUserId();
   const owner = await getAppOwner();
-  if (identity.kind === "person") {
-    if (identity.userId <= 0) {
-      return Response.json({ error: "无法确认访问者" }, { status: 403 });
-    }
-    if (!owner) {
-      await claimAppOwner(identity.sub, identity.userId);
-      const claimed = await getAppOwner();
-      if (claimed?.ownerUserId === identity.userId) return null;
+
+  // 空库只能由配置好的发布者认领。第一个打开链接的人不能写成所有者。
+  if (publisher) {
+    if (caller !== publisher) {
       return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
     }
-    if (owner.ownerUserId === identity.userId) return null;
+    if (!owner) {
+      await claimAppOwner(identity.sub, publisher);
+      const claimed = await getAppOwner();
+      if (claimed?.ownerUserId === publisher) return null;
+      return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
+    }
+    if (owner.ownerUserId === publisher) return null;
     return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
   }
 
-  if (!owner || identity.ownerUserId === undefined || identity.ownerUserId !== owner.ownerUserId) {
-    return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
+  if (!owner) {
+    return Response.json({ error: "应用所有者尚未绑定" }, { status: 403 });
   }
-  return null;
+  if (owner.ownerUserId === caller) return null;
+  return Response.json({ error: "只有应用所有者可以查看这些数据" }, { status: 403 });
 }
 
 export function rejectCrossSite(request: Request): Response | null {

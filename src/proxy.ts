@@ -1,25 +1,26 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { SELF_HOST_COOKIE, selfHostEnabled } from "@/lib/self-host-mode";
+import { selfHostEnabled } from "@/lib/self-host-mode";
+import { selfHostPassword, selfHostSessionOk } from "@/lib/self-host";
 
-export function proxy(request: NextRequest) {
+export default function proxy(request: NextRequest) {
   if (!selfHostEnabled()) return NextResponse.next();
   const { pathname } = request.nextUrl;
   if (pathname === "/login" || pathname.startsWith("/api/login") || pathname === "/api/cron") {
     return NextResponse.next();
   }
 
-  const cookie = request.cookies.get(SELF_HOST_COOKIE)?.value ?? "";
-  if (cookie) return NextResponse.next();
-
-  if (pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: "请先输入访问口令" }, { status: 401 });
+  if (selfHostPassword().length < 8 || !selfHostSessionOk(request)) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "请先输入访问口令" }, { status: 401 });
+    }
+    const login = request.nextUrl.clone();
+    login.pathname = "/login";
+    login.search = "";
+    return NextResponse.redirect(login);
   }
 
-  const login = request.nextUrl.clone();
-  login.pathname = "/login";
-  login.search = "";
-  return NextResponse.redirect(login);
+  return NextResponse.next();
 }
 
 export const config = {
