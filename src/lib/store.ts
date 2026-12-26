@@ -167,6 +167,10 @@ function mapHolding(row: HoldingRow): Holding {
 
 export const HOLDING_LIMIT = 40;
 
+export async function markCron(): Promise<void> {
+  await sql("update job_state set last_cron_at = now() where id = 1");
+}
+
 export async function getAppOwner(): Promise<{ ownerSub: string; ownerUserId: number } | null> {
   const rows = await sql<{ owner_sub: string; owner_user_id: number }>(
     "select owner_sub, owner_user_id from app_owner where id = 1",
@@ -345,9 +349,10 @@ export async function getJobState() {
     last_manual_auction_at: string | Date | null;
     last_manual_sync_at: string | Date | null;
     last_notify_test_at: string | Date | null;
+    last_cron_at: string | Date | null;
     last_error: string | null;
   }>(
-    "select last_monitor_at, last_monitor_summary, last_report_date, last_open_auction_date, last_close_auction_date, last_manual_monitor_at, last_manual_auction_at, last_manual_sync_at, last_notify_test_at, last_error from job_state where id = 1",
+    "select last_monitor_at, last_monitor_summary, last_report_date, last_open_auction_date, last_close_auction_date, last_manual_monitor_at, last_manual_auction_at, last_manual_sync_at, last_notify_test_at, last_cron_at, last_error from job_state where id = 1",
   );
   return rows[0] ?? null;
 }

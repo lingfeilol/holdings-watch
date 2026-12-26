@@ -41,7 +41,7 @@ type DashboardData = {
   totalPnl: number;
   holdings: HoldingRow[];
   settings: { monitorIntervalMinutes: number; dailyReportTime: string; monitorEnabled: boolean };
-  job: { lastMonitorAt: string | null; lastMonitorSummary: string | null; lastError: string | null };
+  job: { lastMonitorAt: string | null; lastMonitorSummary: string | null; lastCronAt: string | null; lastError: string | null };
 };
 
 export function Dashboard() {
@@ -285,6 +285,9 @@ export function Dashboard() {
 
           <p className="text-sm text-muted-foreground">
             自动检查{data.settings.monitorEnabled ? `每 ${data.settings.monitorIntervalMinutes} 分钟一次` : "已暂停"}，日报时间 {data.settings.dailyReportTime}。
+            {data.job.lastCronAt
+              ? ` 上次定时唤醒：${new Date(data.job.lastCronAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}。`
+              : " 还没有定时唤醒记录。"}
             {data.job.lastMonitorSummary ? ` 上次巡检：${data.job.lastMonitorSummary}。` : " 还没有自动巡检记录。"}
             {data.job.lastError ? ` 最近问题：${data.job.lastError}` : ""}
           </p>

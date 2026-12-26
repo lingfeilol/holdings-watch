@@ -1,10 +1,12 @@
 import { requireCronCaller } from "@/lib/cron-auth";
 import { schedulerTick } from "@/lib/jobs";
+import { markCron } from "@/lib/store";
 
-export async function POST(request: Request) {
+async function runCron(request: Request) {
   const denied = await requireCronCaller(request);
   if (denied) return denied;
   try {
+    await markCron();
     await schedulerTick();
     return Response.json(
       { ok: true },
@@ -16,4 +18,12 @@ export async function POST(request: Request) {
       { status: 500, headers: { "Cache-Control": "private, no-store" } },
     );
   }
+}
+
+export async function GET(request: Request) {
+  return runCron(request);
+}
+
+export async function POST(request: Request) {
+  return runCron(request);
 }

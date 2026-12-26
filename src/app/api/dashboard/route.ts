@@ -65,6 +65,7 @@ export async function GET(request: Request) {
       lastMonitorAt: job?.last_monitor_at ? new Date(job.last_monitor_at).toISOString() : null,
       lastMonitorSummary: job?.last_monitor_summary ?? null,
       lastReportDate: job?.last_report_date ?? null,
+      lastCronAt: job?.last_cron_at ? new Date(job.last_cron_at).toISOString() : null,
       lastError: job?.last_error || null,
     },
     alerts,
